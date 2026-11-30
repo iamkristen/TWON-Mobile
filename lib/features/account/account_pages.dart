@@ -10,6 +10,7 @@ import '../../shared/widgets.dart';
 import '../../shared/forms.dart';
 import '../auth/auth_cubit.dart';
 import '../feed/feed_pages.dart';
+import 'notifications.dart';
 import '../feed/post_engagement_cubit.dart' show isDefinitiveFailure;
 
 Future<void> showReport(BuildContext c, String kind, String target) async {
@@ -512,75 +513,119 @@ class _SearchPageState extends State<SearchPage> {
 class NotificationsPage extends StatelessWidget {
   const NotificationsPage({super.key});
   @override
-  Widget build(BuildContext c) => CollectionView(
-    path: 'notifications',
-    header: Row(
-      children: [
-        const Expanded(child: PageHeading('Your Signals', '')),
-        ActionButton(
-          label: 'Read all',
-          tonal: true,
-          action: () =>
-              repository(c).request('notifications/read-all', method: 'PATCH'),
-          onSuccess: (_) => notice(c, 'Notifications marked as read.'),
-        ),
-      ],
-    ),
-    empty: 'All quiet. No signals yet.',
-    emptyAsset: 'no-clan-found',
-    builder: (d, n, r) => UnreadSurface(
-      unread: !n.flag('isRead'),
-      child: ListTile(
-        contentPadding: const EdgeInsets.fromLTRB(14, 6, 12, 6),
-        leading: MemberAvatar(n.object('actorId')),
-        title: Text(
-          n.text('content'),
-          style: TextStyle(
-            fontWeight: n.flag('isRead') ? FontWeight.w400 : FontWeight.w700,
-          ),
-        ),
-        subtitle: Text(
-          dateLabel(n.text('createdAt')),
-          style: TextStyle(
-            color: n.flag('isRead')
-                ? Theme.of(d).colorScheme.onSurfaceVariant
-                : Theme.of(d).colorScheme.primary,
-            fontWeight: n.flag('isRead') ? FontWeight.w400 : FontWeight.w700,
-          ),
-        ),
-        trailing: n.flag('isRead')
-            ? null
-            : ExcludeSemantics(
-                child: Container(
-                  width: 10,
-                  height: 10,
-                  decoration: BoxDecoration(
-                    color: Theme.of(d).colorScheme.primary,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-        onTap: () async {
-          try {
-            await repository(
+  Widget build(BuildContext c) {
+    // N1-D: the badge's counter (absent in isolated widget tests).
+    final counter = c.read<NotificationCounter?>();
+    return CollectionView(
+      path: 'notifications',
+      reload: counter?.remoteChanged,
+      header: Row(
+        children: [
+          const Expanded(child: PageHeading('Your Signals', '')),
+          ActionButton(
+            label: 'Read all',
+            tonal: true,
+            action: () => repository(
               c,
-            ).request('notifications/${n.id}/read', method: 'PATCH');
-            r();
+            ).request('notifications/read-all', method: 'PATCH'),
+            onSuccess: (_) {
+              counter?.refresh(now: true);
+              counter?.remoteChanged.value++; // reload this list as read
+              notice(c, 'Notifications marked as read.');
+            },
+          ),
+        ],
+      ),
+      empty: 'All quiet. No signals yet.',
+      emptyAsset: 'no-clan-found',
+      builder: (d, n, r) => NotificationTile(
+        n,
+        onOpen: () async {
+          try {
+            if (!n.flag('isRead')) {
+              await repository(
+                c,
+              ).request('notifications/${n.id}/read', method: 'PATCH');
+              counter?.refresh(now: true);
+              r();
+            }
             if (!c.mounted) return;
-            if (n.text('postId').isNotEmpty) {
-              c.push('/posts/${entityId(n.data['postId'])}');
-            } else if (n.text('clanId').isNotEmpty) {
-              c.push('/clans/${entityId(n.data['clanId'])}');
-            } else if (n.object('actorId')['handle'] != null) {
-              c.push('/members/${n.object('actorId')['handle']}');
+            final to = await notificationDestination(n.data, repository(c));
+            if (!c.mounted) return;
+            if (to != null) {
+              c.push(to);
+            } else if (notificationExpectsTarget(n.data)) {
+              notice(c, 'This is no longer available.');
             }
           } catch (error) {
             if (c.mounted) notice(c, error.toString());
           }
         },
       ),
-    ),
-  );
+    );
+  }
+}
+
+/// One notification: who (Anonymous Wolf, "A member" or the member's name),
+/// what, and when. Rows with nothing to open say so to screen readers.
+class NotificationTile extends StatelessWidget {
+  const NotificationTile(this.n, {super.key, required this.onOpen});
+  final Entity n;
+  final VoidCallback onOpen;
+  @override
+  Widget build(BuildContext d) {
+    final read = n.flag('isRead');
+    final actor = notificationActorLabel(n.data);
+    final scheme = Theme.of(d).colorScheme;
+    return UnreadSurface(
+      unread: !read,
+      child: Semantics(
+        label:
+            '${read ? '' : 'Unread. '}$actor ${n.text('content')}'
+            '${notificationTargetUnavailable(n.data) ? ' (no longer available)' : ''}',
+        excludeSemantics: true,
+        button: true,
+        child: ListTile(
+          contentPadding: const EdgeInsets.fromLTRB(14, 6, 12, 6),
+          leading: notificationActorAnonymous(n.data)
+              ? const AnonymousWolfAvatar(radius: 22)
+              : MemberAvatar(n.object('actorId')),
+          title: Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: actor,
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                TextSpan(text: ' ${n.text('content')}'),
+              ],
+            ),
+            style: TextStyle(
+              fontWeight: read ? FontWeight.w400 : FontWeight.w600,
+            ),
+          ),
+          subtitle: Text(
+            dateLabel(n.text('createdAt')),
+            style: TextStyle(
+              color: read ? scheme.onSurfaceVariant : scheme.primary,
+              fontWeight: read ? FontWeight.w400 : FontWeight.w700,
+            ),
+          ),
+          trailing: read
+              ? null
+              : Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    color: scheme.primary,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+          onTap: onOpen,
+        ),
+      ),
+    );
+  }
 }
 
 class SupportPage extends StatefulWidget {

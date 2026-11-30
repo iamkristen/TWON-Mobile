@@ -183,6 +183,8 @@ class RealtimeService {
       'chat:typing',
       'chat:delivered',
       'notification:new',
+      // N1-D: read state or visibility changed on another session ({at} only).
+      'notification:sync',
     ]) {
       socket!.on(
         name,

@@ -235,6 +235,7 @@ class CollectionView extends StatelessWidget {
     this.empty = 'Nothing here yet.',
     this.reverse = false,
     this.emptyAsset,
+    this.reload,
   });
   final String path, empty;
   final Json query;
@@ -242,64 +243,109 @@ class CollectionView extends StatelessWidget {
   final Widget? header;
   final bool reverse;
   final String? emptyAsset;
+
+  /// Reloads the list from the first page whenever it notifies (N1-D).
+  final Listenable? reload;
   @override
   Widget build(BuildContext context) => BlocProvider(
     create: (c) => CollectionCubit(repository(c), path, query: query)..load(),
-    child: BlocBuilder<CollectionCubit, CollectionState>(
-      builder: (c, state) {
-        final cubit = c.read<CollectionCubit>();
-        return RefreshIndicator(
-          onRefresh: () => cubit.load(),
-          child: ListView(
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: const EdgeInsets.all(16),
-            physics: const AlwaysScrollableScrollPhysics(),
-            reverse: reverse,
-            children: [
-              ?header,
-              if (state.loading)
-                const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(child: MoonPulseLoader()),
-                ),
-              if (state.error != null)
-                ErrorPanel(state.error!, retry: () => cubit.load()),
-              if (!state.loading && state.loaded && state.items.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.all(32),
-                  child: emptyAsset == null
-                      ? Text(
-                          empty,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Theme.of(c).colorScheme.onSurfaceVariant,
+    child: _ReloadOn(
+      signal: reload,
+      child: BlocBuilder<CollectionCubit, CollectionState>(
+        builder: (c, state) {
+          final cubit = c.read<CollectionCubit>();
+          return RefreshIndicator(
+            onRefresh: () => cubit.load(),
+            child: ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.all(16),
+              physics: const AlwaysScrollableScrollPhysics(),
+              reverse: reverse,
+              children: [
+                ?header,
+                if (state.loading)
+                  const Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Center(child: MoonPulseLoader()),
+                  ),
+                if (state.error != null)
+                  ErrorPanel(state.error!, retry: () => cubit.load()),
+                if (!state.loading && state.loaded && state.items.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: emptyAsset == null
+                        ? Text(
+                            empty,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Theme.of(c).colorScheme.onSurfaceVariant,
+                            ),
+                          )
+                        : BrandEmptyState(
+                            asset: emptyAsset!,
+                            title: empty,
+                            message: '',
                           ),
-                        )
-                      : BrandEmptyState(
-                          asset: emptyAsset!,
-                          title: empty,
-                          message: '',
-                        ),
+                  ),
+                ...state.items.map(
+                  (e) => SubtleEntry(
+                    key: ValueKey(e.id),
+                    child: builder(c, e, () => cubit.load()),
+                  ),
                 ),
-              ...state.items.map(
-                (e) => SubtleEntry(
-                  key: ValueKey(e.id),
-                  child: builder(c, e, () => cubit.load()),
-                ),
-              ),
-              if (state.cursor != null)
-                OutlinedButton(
-                  onPressed: state.loadingMore
-                      ? null
-                      : () => cubit.load(more: true),
-                  child: Text(state.loadingMore ? 'Loading…' : 'Load more'),
-                ),
-            ],
-          ),
-        );
-      },
+                if (state.cursor != null)
+                  OutlinedButton(
+                    onPressed: state.loadingMore
+                        ? null
+                        : () => cubit.load(more: true),
+                    child: Text(state.loadingMore ? 'Loading…' : 'Load more'),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
     ),
   );
+}
+
+/// Calls `CollectionCubit.load()` (first page) each time [signal] notifies.
+class _ReloadOn extends StatefulWidget {
+  const _ReloadOn({required this.signal, required this.child});
+  final Listenable? signal;
+  final Widget child;
+  @override
+  State<_ReloadOn> createState() => _ReloadOnState();
+}
+
+class _ReloadOnState extends State<_ReloadOn> {
+  void _reload() {
+    if (mounted) context.read<CollectionCubit>().load();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.signal?.addListener(_reload);
+  }
+
+  @override
+  void didUpdateWidget(_ReloadOn old) {
+    super.didUpdateWidget(old);
+    if (old.signal != widget.signal) {
+      old.signal?.removeListener(_reload);
+      widget.signal?.addListener(_reload);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.signal?.removeListener(_reload);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class DetailView extends StatelessWidget {

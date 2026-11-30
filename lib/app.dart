@@ -19,6 +19,7 @@ import 'features/gatherings/gathering_pages.dart';
 import 'features/chat/chat_pages.dart';
 import 'features/shop/shop_pages.dart';
 import 'features/account/account_pages.dart';
+import 'features/account/notifications.dart';
 import 'features/account/identity_verification.dart';
 import 'features/account/settings_pages.dart';
 import 'shared/widgets.dart';
@@ -40,6 +41,11 @@ class _TwonAppState extends State<TwonApp> with WidgetsBindingObserver {
   StreamSubscription<AuthState>? engagementSession;
   String engagementUser = "";
   late final realtime = RealtimeService(widget.api);
+  // N1-D: the unread badge (server count; refreshed by realtime events).
+  late final notificationCounter = NotificationCounter(
+    widget.api,
+    events: realtime.events.stream,
+  );
   // CHAT-5: device token lifecycle (the platform token source needs the owner's Firebase setup).
   late final push = PushRegistration(widget.api, NoPushTokens());
   String pushUser = '';
@@ -64,7 +70,9 @@ class _TwonAppState extends State<TwonApp> with WidgetsBindingObserver {
       if (user != engagementUser) {
         engagementUser = user;
         engagement.reset();
+        notificationCounter.setActive(false); // never another account's count
       }
+      notificationCounter.setActive(state.status == AuthStatus.authenticated);
     });
     auth.bootstrap();
   }
@@ -74,6 +82,7 @@ class _TwonAppState extends State<TwonApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       realtime.resume();
       if (auth.state.status == AuthStatus.authenticated) auth.refreshProfile();
+      notificationCounter.refresh(now: true);
     } else {
       realtime.pause();
     }
@@ -89,6 +98,7 @@ class _TwonAppState extends State<TwonApp> with WidgetsBindingObserver {
     engagement.close();
     auth.close();
     theme.close();
+    notificationCounter.dispose();
     realtime.dispose();
     widget.api.dio.close(force: true);
     super.dispose();
@@ -100,6 +110,7 @@ class _TwonAppState extends State<TwonApp> with WidgetsBindingObserver {
       RepositoryProvider<AppRepository>.value(value: widget.api),
       RepositoryProvider<SharedPreferences>.value(value: widget.preferences),
       RepositoryProvider<RealtimeService>.value(value: realtime),
+      RepositoryProvider<NotificationCounter>.value(value: notificationCounter),
     ],
     child: MultiBlocProvider(
       providers: [
@@ -435,12 +446,7 @@ class AppShell extends StatelessWidget {
                 : c.push('/search'),
             icon: const Icon(Icons.search_rounded, size: 22),
           ),
-          if (path != '/messages')
-            IconButton(
-              tooltip: 'Notifications',
-              onPressed: () => c.push('/notifications'),
-              icon: const Icon(Icons.notifications_none_rounded, size: 23),
-            ),
+          if (path != '/messages') const NotificationBell(),
           if (path != '/messages')
             IconButton(
               tooltip: 'Settings',
