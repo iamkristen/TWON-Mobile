@@ -18,6 +18,8 @@ import '../../shared/forms.dart';
 import '../auth/auth_cubit.dart';
 import '../account/account_pages.dart';
 import 'post_composer_support.dart';
+import 'post_limits.dart';
+import 'post_moderation.dart';
 import 'post_engagement_cubit.dart';
 import 'post_type_badge.dart';
 import 'comment_gif_picker.dart';
@@ -461,6 +463,8 @@ class _PostCardState extends State<PostCard> {
               subtitle: const Text('Add a thought and repost'),
               onTap: () {
                 Navigator.pop(sheet);
+                // POST-2 (POST-12): one id per share; a retry is stored once.
+                final shareId = RequestIdSlot();
                 showModalBottomSheet(
                   context: context,
                   isScrollControlled: true,
@@ -477,11 +481,15 @@ class _PostCardState extends State<PostCard> {
                           required: false,
                         ),
                       ],
-                      submit: (v) => repository(context).request(
-                        'posts/${post.id}/share',
-                        method: 'POST',
-                        body: v,
-                      ),
+                      submit: (v) {
+                        final limit = postLimitError('${v['body'] ?? ''}');
+                        if (limit != null) throw AppFailure(limit);
+                        return repository(context).request(
+                          'posts/${post.id}/share',
+                          method: 'POST',
+                          body: {...v, 'clientRequestId': shareId.idFor([post.id, v])},
+                        );
+                      },
                       onSuccess: (_) {
                         context.read<PostEngagementCubit>().refresh(post.id).catchError((Object _) {});
                         Navigator.pop(d);
@@ -630,6 +638,9 @@ class _PostCardState extends State<PostCard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // POST-2: only the author receives this mark (nobody else sees the post).
+                if (post.object('removedByModeration').isNotEmpty)
+                  RemovedNotice(post.object('removedByModeration'), kind: 'post'),
                 SocialPostText(
                   text: expanded || body.length <= 280
                       ? body
@@ -959,6 +970,10 @@ class PostEditorState extends State<PostEditor> {
   late bool anonymous =
       widget.initial?['isAnonymous'] == true || widget.startAnonymous;
   final photos = <String>[];
+  // POST-2: the text as it was (an older, longer post keeps it unless edited),
+  // and one request id per submission (a retried post is stored once).
+  late final String initialBody = widget.initial?['body']?.toString() ?? '';
+  final requestId = RequestIdSlot();
   bool uploading = false, saving = false, allowExit = false, prompting = false;
   String? error;
   double? uploadProgress;
@@ -1117,25 +1132,37 @@ class PostEditorState extends State<PostEditor> {
 
   Future<void> publish() async {
     if (saving || uploading || body.text.trim().isEmpty) return;
+    final text = body.text.trim();
+    final textChanged = widget.id == null || text != initialBody;
+    final limit = textChanged ? postLimitError(text) : null;
+    if (limit != null) {
+      setState(() => error = limit);
+      return;
+    }
     setState(() {
       saving = true;
       error = null;
     });
     try {
+      final payload = <String, dynamic>{
+        if (textChanged) 'body': text,
+        'type': type,
+        'visibility': visibility,
+        'isAnonymous': anonymous,
+        if (widget.id == null) ...{
+          'media': photos,
+          if (widget.clanId != null) 'clanId': widget.clanId,
+        },
+      };
       await repository(context).request(
         widget.id == null ? 'posts' : 'posts/${widget.id}',
         method: widget.id == null ? 'POST' : 'PATCH',
         body: {
-          'body': body.text.trim(),
-          'type': type,
-          'visibility': visibility,
-          'isAnonymous': anonymous,
-          if (widget.id == null) ...{
-            'media': photos,
-            if (widget.clanId != null) 'clanId': widget.clanId,
-          },
+          ...payload,
+          if (widget.id == null) 'clientRequestId': requestId.idFor(payload),
         },
       );
+      requestId.clear();
       if (!mounted) return;
       FocusScope.of(context).unfocus();
       setState(() => allowExit = true);
@@ -1506,13 +1533,15 @@ class PostEditorState extends State<PostEditor> {
                             enabled: !saving,
                             minLines: composerPhotos.isEmpty ? 5 : 3,
                             maxLines: null,
-                            maxLength: 20000,
+                            // POST-2: counted, never cut; over 5,000 is refused on send.
+                            maxLength: postTextMax,
+                            maxLengthEnforcement: MaxLengthEnforcement.none,
                             textCapitalization: TextCapitalization.sentences,
                             style: const TextStyle(fontSize: 20, height: 1.5),
                             decoration: InputDecoration(
                               hintText: anonymous ? 'Speak freely, ghost wolf…' : 'What’s on your mind?',
-                              counterText: body.text.length >= 19000
-                                  ? '${body.text.length}/20000'
+                              counterText: body.text.length >= postTextMax - 500
+                                  ? '${body.text.length}/$postTextMax'
                                   : '',
                               filled: false,
                               border: InputBorder.none,
@@ -1969,6 +1998,9 @@ class _CommentsPaneState extends State<CommentsPane> {
                     padding: const EdgeInsets.only(top: 3),
                     child: SocialPostText(text: row.text('text'), mentions: row.rows('mentionDisplay')),
                   ),
+                // POST-2: only the comment's author receives this mark.
+                if (row.object('removedByModeration').isNotEmpty)
+                  RemovedNotice(row.object('removedByModeration'), kind: 'comment'),
                 if (row.text('attachmentUrl').isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
@@ -1997,10 +2029,18 @@ class _CommentsPaneState extends State<CommentsPane> {
                     enabled: !commentsCubit.state.busy,
                     icon: Icon(Icons.more_horiz, size: 18, color: muted),
                     onSelected: (action) => commentAction(c, row, action),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'edit', child: Text('Edit')),
-                      PopupMenuItem(value: 'delete', child: Text('Delete')),
+                    itemBuilder: (_) => [
+                      // A removed comment cannot be edited (it may be appealed).
+                      if (row.object('removedByModeration').isEmpty) const PopupMenuItem(value: 'edit', child: Text('Edit')),
+                      const PopupMenuItem(value: 'delete', child: Text('Delete')),
                     ],
+                  ),
+                  // POST-2 (POST-09): other members can report a comment.
+                  if (!own && me.isNotEmpty) PopupMenuButton<String>(
+                    tooltip: 'Comment options',
+                    icon: Icon(Icons.more_horiz, size: 18, color: muted),
+                    onSelected: (_) => showReport(c, 'comment', row.id, postId: commentsCubit.postId),
+                    itemBuilder: (_) => const [PopupMenuItem(value: 'report', child: Text('Report'))],
                   ),
                 ]),
               ],

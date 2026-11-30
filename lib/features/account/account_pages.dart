@@ -13,7 +13,8 @@ import '../feed/feed_pages.dart';
 import 'notifications.dart';
 import '../feed/post_engagement_cubit.dart' show isDefinitiveFailure;
 
-Future<void> showReport(BuildContext c, String kind, String target) async {
+/// POST-2: `postId` names the post of a comment report.
+Future<void> showReport(BuildContext c, String kind, String target, {String? postId}) async {
   await showModalBottomSheet(
     context: c,
     isScrollControlled: true,
@@ -57,8 +58,10 @@ Future<void> showReport(BuildContext c, String kind, String target) async {
               'profile' => 'targetUserId',
               'post' => 'postId',
               'clan' => 'clanId',
+              'comment' => 'commentId',
               _ => 'messageId',
             }: target,
+            if (kind == 'comment') 'postId': postId,
           },
         ),
         onSuccess: (_) {
@@ -575,29 +578,34 @@ class NotificationTile extends StatelessWidget {
   @override
   Widget build(BuildContext d) {
     final read = n.flag('isRead');
-    final actor = notificationActorLabel(n.data);
+    // POST-2: a moderation notice is about the member's own content; it names no one.
+    final system = n.text('type') == 'alert';
+    final actor = system ? '' : notificationActorLabel(n.data);
     final scheme = Theme.of(d).colorScheme;
     return UnreadSurface(
       unread: !read,
       child: Semantics(
         label:
-            '${read ? '' : 'Unread. '}$actor ${n.text('content')}'
+            '${read ? '' : 'Unread. '}${system ? '' : '$actor '}${n.text('content')}'
             '${notificationTargetUnavailable(n.data) ? ' (no longer available)' : ''}',
         excludeSemantics: true,
         button: true,
         child: ListTile(
           contentPadding: const EdgeInsets.fromLTRB(14, 6, 12, 6),
-          leading: notificationActorAnonymous(n.data)
+          leading: system
+              ? CircleAvatar(radius: 22, backgroundColor: scheme.secondaryContainer, child: Icon(Icons.gavel_rounded, color: scheme.onSecondaryContainer, size: 20))
+              : notificationActorAnonymous(n.data)
               ? const AnonymousWolfAvatar(radius: 22)
               : MemberAvatar(n.object('actorId')),
           title: Text.rich(
             TextSpan(
               children: [
-                TextSpan(
-                  text: actor,
-                  style: const TextStyle(fontWeight: FontWeight.w800),
-                ),
-                TextSpan(text: ' ${n.text('content')}'),
+                if (!system)
+                  TextSpan(
+                    text: actor,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                TextSpan(text: system ? n.text('content') : ' ${n.text('content')}'),
               ],
             ),
             style: TextStyle(

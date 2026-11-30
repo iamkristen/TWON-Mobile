@@ -1,3 +1,4 @@
+import 'post_limits.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/api.dart';
 import '../../core/models.dart';
@@ -269,12 +270,17 @@ class CommentsCubit extends Cubit<CommentsState> {
     }
   }
 
-  Future<void> send(Json body) => write(
-    'posts/$postId/comments',
-    method: 'POST',
-    body: body,
-    creates: true,
-  );
+  /// POST-2 (POST-12): a retried comment carries the same request id (stored once).
+  final _sendId = RequestIdSlot();
+  Future<void> send(Json body) async {
+    await write(
+      'posts/$postId/comments',
+      method: 'POST',
+      body: {...body, 'clientRequestId': _sendId.idFor(body)},
+      creates: true,
+    );
+    _sendId.clear();
+  }
   Future<void> edit(String id, Json body) =>
       write('posts/$postId/comments/$id', method: 'PATCH', body: body);
   Future<void> remove(String id) =>
