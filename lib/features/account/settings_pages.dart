@@ -106,12 +106,9 @@ class PreferencesPage extends StatelessWidget {
         title: 'Notifications & privacy',
 
         fields: [
-          FieldSpec(
-            'inApp',
-            'In-app notifications',
-            kind: FieldKind.toggle,
-            initial: n['inApp'] ?? true,
-          ),
+          // D-N5: no "In-app notifications" switch here. The shared `inApp`
+          // preference only controls WebApp pop-up alerts (Mobile has none), so
+          // it is not shown or sent from Mobile; its stored value is kept.
           FieldSpec(
             'mentions',
             'Mentions',
@@ -212,7 +209,6 @@ class PreferencesPage extends StatelessWidget {
           body: {
             'preferences': {
               'notifications': {
-                'inApp': v['inApp'],
                 'mentions': v['mentions'],
                 'messages': v['messages'],
                 'push': v['push'],
