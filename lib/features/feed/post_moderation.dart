@@ -39,10 +39,11 @@ Future<void> showAppeal(BuildContext c, String actionId, String kind) async {
         ],
         submit: (v) {
           final statement = '${v['statement'] ?? ''}'.trim();
-          if (statement.length < 10)
+          if (statement.length < 10) {
             throw const AppFailure(
               'Explain your appeal in at least 10 characters.',
             );
+          }
           return repository(c).request(
             'post-moderation/appeals',
             method: 'POST',

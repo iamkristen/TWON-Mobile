@@ -56,7 +56,9 @@ void main() {
       final sent = h.calls.lastWhere(
         (r) => r.path == 'posts/post-0/comments' && r.method == 'POST',
       );
-      expect(sent.data, {'text': 'Count me in', 'parentCommentId': 'c1'});
+      // POST-2: the same content, plus the request id that makes a retry store it once.
+      expect(Map.of(sent.data as Map)..remove('clientRequestId'), {'text': 'Count me in', 'parentCommentId': 'c1'});
+      expect((sent.data as Map)['clientRequestId'], matches(RegExp(r'^[A-Za-z0-9_-]{8,64}$')));
       tester.view.resetViewInsets();
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Comment options'));

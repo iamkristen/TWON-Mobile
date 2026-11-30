@@ -2037,7 +2037,7 @@ class _CommentsPaneState extends State<CommentsPane> {
                   ),
                   // POST-2 (POST-09): other members can report a comment.
                   if (!own && me.isNotEmpty) PopupMenuButton<String>(
-                    tooltip: 'Comment options',
+                    tooltip: 'Report comment',
                     icon: Icon(Icons.more_horiz, size: 18, color: muted),
                     onSelected: (_) => showReport(c, 'comment', row.id, postId: commentsCubit.postId),
                     itemBuilder: (_) => const [PopupMenuItem(value: 'report', child: Text('Report'))],
