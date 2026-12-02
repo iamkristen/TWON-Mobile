@@ -1,3 +1,4 @@
+import '../../core/post_media.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
@@ -429,6 +430,8 @@ class _PostCardState extends State<PostCard> {
   }
 
   Future<void> share() async {
+    // POST-3: a clan-only post never leaves its clan (no repost; the link opens for members only).
+    final clanOnly = post.text('visibility') == 'clan';
     await showModalBottomSheet(
       context: context,
       useSafeArea: true,
@@ -440,7 +443,7 @@ class _PostCardState extends State<PostCard> {
             ListTile(
               leading: const Icon(Icons.ios_share_rounded),
               title: const Text('Send to someone'),
-              subtitle: const Text('Share a link to this post'),
+              subtitle: Text(clanOnly ? 'Only current clan members can open it' : 'Share a link to this post'),
               onTap: () async {
                 Navigator.pop(sheet);
                 final engagement = context.read<PostEngagementCubit>();
@@ -450,14 +453,14 @@ class _PostCardState extends State<PostCard> {
                     text: '${AppConfig.websiteUrl}/feed?post=${post.id}',
                   ),
                 );
-                if (result.status == ShareResultStatus.success) {
+                if (result.status == ShareResultStatus.success && !clanOnly) {
                   try { await engagement.recordShare(id); } catch (_) {
                     if (mounted) notice(context, 'Shared, but the share count could not update.');
                   }
                 }
               },
             ),
-            ListTile(
+            if (!clanOnly) ListTile(
               leading: const Icon(Icons.repeat_rounded),
               title: const Text('Share with your pack'),
               subtitle: const Text('Add a thought and repost'),
@@ -596,9 +599,12 @@ class _PostCardState extends State<PostCard> {
                             Icon(
                               post.text('visibility') == 'private'
                                   ? Icons.lock_outline_rounded
+                                  : post.text('visibility') == 'clan'
+                                  ? Icons.groups_outlined
                                   : Icons.public_rounded,
                               size: 12,
                               color: scheme.onSurfaceVariant,
+                              semanticLabel: postVisibilityLabel(post.text('visibility')),
                             ),
                             const SizedBox(width: 6),
                             Flexible(
@@ -969,6 +975,10 @@ class PostEditorState extends State<PostEditor> {
       type = widget.initial?['type']?.toString() ?? 'general';
   late bool anonymous =
       widget.initial?['isAnonymous'] == true || widget.startAnonymous;
+  /// POST-3: clan-only is offered for a new clan post, or when editing a clan's own post (not a share).
+  bool get clanAudienceAvailable =>
+      widget.clanId != null ||
+      (widget.initial?['clanId'] != null && widget.initial?['sharedPostId'] == null);
   final photos = <String>[];
   // POST-2: the text as it was (an older, longer post keeps it unless edited),
   // and one request id per submission (a retried post is stored once).
@@ -1386,7 +1396,7 @@ class PostEditorState extends State<PostEditor> {
                               children: [
                                 PopupMenuButton<String>(
                                   tooltip:
-                                      'Visibility: ${visibility == 'public' ? 'Public' : 'Private'}',
+                                      'Visibility: ${postVisibilityLabel(visibility)}',
                                   enabled: !saving && !uploading,
                                   initialValue: visibility,
                                   style: IconButton.styleFrom(
@@ -1406,6 +1416,8 @@ class PostEditorState extends State<PostEditor> {
                                   icon: Icon(
                                     visibility == 'public'
                                         ? Icons.public_rounded
+                                        : visibility == 'clan'
+                                        ? Icons.groups_outlined
                                         : Icons.lock_outline_rounded,
                                     size: 21,
                                   ),
@@ -1414,7 +1426,12 @@ class PostEditorState extends State<PostEditor> {
                                     setState(() => visibility = v);
                                   },
                                   itemBuilder: (_) => [
-                                    for (final value in ['public', 'private'])
+                                    for (final value in [
+                                      'public',
+                                      // POST-3: a clan's post can be for its members only.
+                                      if (clanAudienceAvailable) 'clan',
+                                      'private',
+                                    ])
                                       PopupMenuItem(
                                         value: value,
                                         child: Row(
@@ -1422,15 +1439,13 @@ class PostEditorState extends State<PostEditor> {
                                             Icon(
                                               value == 'public'
                                                   ? Icons.public_rounded
+                                                  : value == 'clan'
+                                                  ? Icons.groups_outlined
                                                   : Icons.lock_outline_rounded,
                                               size: 20,
                                             ),
                                             const SizedBox(width: 12),
-                                            Text(
-                                              value == 'public'
-                                                  ? 'Public'
-                                                  : 'Private',
-                                            ),
+                                            Text(postVisibilityLabel(value)),
                                             const Spacer(),
                                             if (visibility == value)
                                               const Icon(

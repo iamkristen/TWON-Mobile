@@ -1,3 +1,4 @@
+import '../core/post_media.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
@@ -77,17 +78,20 @@ class BrandImage extends StatelessWidget {
             color: Theme.of(context).colorScheme.surfaceContainer,
             child: const Icon(Icons.landscape_outlined, size: 40),
           )
-        : isNonImageMedia(url)
-        ? _MediaLinkTile(url: url, height: height, width: width)
+        : isNonImageMedia(_src)
+        ? _MediaLinkTile(url: _src, height: height, width: width)
         : _network(context, _sizedUrl(context)),
   );
+
+  /// POST-3: a private post-media link is opened from the API origin.
+  String get _src => postMediaUrl(url);
 
   /// Task 04: a stored variant sized for the displayed width (responsive
   /// uploads only; other URLs are used as they are).
   String _sizedUrl(BuildContext context) {
     final media = MediaQuery.maybeOf(context);
     final logicalWidth = width ?? media?.size.width ?? 0;
-    return responsiveImageUrl(url, logicalWidth * (media?.devicePixelRatio ?? 1));
+    return responsiveImageUrl(_src, logicalWidth * (media?.devicePixelRatio ?? 1));
   }
 
   Widget _network(BuildContext context, String imageUrl) => CachedNetworkImage(
@@ -106,8 +110,8 @@ class BrandImage extends StatelessWidget {
       child: const Center(child: CircularProgressIndicator()),
     ),
     // A variant that cannot be loaded falls back to the main image.
-    errorWidget: (_, _, _) => imageUrl != url
-        ? _network(context, url)
+    errorWidget: (_, _, _) => imageUrl != _src
+        ? _network(context, _src)
         : SizedBox(
             height: height,
             child: const Center(child: Icon(Icons.broken_image_outlined)),
