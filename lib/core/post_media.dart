@@ -18,3 +18,13 @@ String postVisibilityLabel(String? visibility) => switch (visibility) {
   'clan' => 'Clan only',
   _ => 'Public',
 };
+
+/// POST-3: where a post's (or a comment's) files are uploaded: privately unless the
+/// post is known to be public. A private upload is never public; only its uploader can
+/// use it, in their own post.
+String postUploadEndpoint(String? visibility) =>
+    visibility == 'public' ? 'media/upload' : 'media/upload?purpose=post';
+
+/// A private post upload reference (`/api/v1/post-media/…`, not an open link).
+bool isPrivatePostUpload(String value) =>
+    value.startsWith('/api/v1/post-media/') && !isPrivatePostMediaLink(value);

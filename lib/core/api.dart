@@ -300,9 +300,10 @@ class DioRepository implements AppRepository {
     CancelToken? cancel,
   }) async {
     final name = fileName ?? path.split(RegExp(r'[/\\]')).last;
-    // CHAT-3: chat files are stored privately in both flows.
+    // CHAT-3: chat files are stored privately in both flows. POST-3: so are `purpose=post` files.
     final chat = endpoint == 'media/upload?purpose=chat';
-    final type = endpoint == 'media/upload' || chat
+    final post = endpoint == 'media/upload?purpose=post';
+    final type = endpoint == 'media/upload' || chat || post
         ? _directTypes[name.split('.').last.toLowerCase()]
         : null;
     final unavailable = _directUnavailableUntil;
@@ -329,6 +330,7 @@ class DioRepository implements AppRepository {
               'contentType': type.$2,
               'fileName': name.length > 255 ? name.substring(0, 255) : name,
               if (chat) 'purpose': 'chat',
+              if (post) 'purpose': 'post',
             },
             cancel: cancel,
           ),

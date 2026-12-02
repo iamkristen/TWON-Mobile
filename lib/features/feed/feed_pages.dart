@@ -423,7 +423,7 @@ class _PostCardState extends State<PostCard> {
           snap: true,
           snapSizes: const [.78],
           shouldCloseOnMinExtent: true,
-          builder: (_, scrollController) => CommentsPane(id, scrollController: scrollController),
+          builder: (_, scrollController) => CommentsPane(id, scrollController: scrollController, visibility: post.text('visibility', 'public')),
         ),
       ),
     );
@@ -980,6 +980,9 @@ class PostEditorState extends State<PostEditor> {
       widget.clanId != null ||
       (widget.initial?['clanId'] != null && widget.initial?['sharedPostId'] == null);
   final photos = <String>[];
+  /// POST-3: where each uploaded photo came from, to upload it again privately if the
+  /// post becomes clan-only or private after a public upload (a public URL is never reused).
+  final photoPaths = <String, String>{};
   // POST-2: the text as it was (an older, longer post keeps it unless edited),
   // and one request id per submission (a retried post is stored once).
   late final String initialBody = widget.initial?['body']?.toString() ?? '';
@@ -1087,6 +1090,8 @@ class PostEditorState extends State<PostEditor> {
         });
         final result = await api.upload(
           photo.path,
+          // POST-3: a clan-only or private post's photos are uploaded privately (never public).
+          endpoint: postUploadEndpoint(visibility),
           progress: (sent, total) {
             if (mounted) {
               setState(() => uploadProgress = total > 0 ? sent / total : null);
@@ -1094,7 +1099,9 @@ class PostEditorState extends State<PostEditor> {
           },
         );
         if (!mounted) return;
-        setState(() => photos.add(result['url'] as String));
+        final url = result['url'] as String;
+        photoPaths[url] = photo.path;
+        setState(() => photos.add(url));
       }
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
@@ -1154,6 +1161,16 @@ class PostEditorState extends State<PostEditor> {
       error = null;
     });
     try {
+      if (widget.id == null && visibility != 'public') {
+        for (var i = 0; i < photos.length; i++) {
+          final path = photoPaths[photos[i]];
+          if (isPrivatePostUpload(photos[i]) || path == null) continue;
+          final again = await repository(context).upload(path, endpoint: postUploadEndpoint(visibility));
+          if (!mounted) return;
+          photos[i] = again['url'] as String;
+          photoPaths[photos[i]] = path;
+        }
+      }
       final payload = <String, dynamic>{
         if (textChanged) 'body': text,
         'type': type,
@@ -1776,9 +1793,11 @@ class PostDetailPage extends StatelessWidget {
 }
 
 class CommentsPane extends StatefulWidget {
-  const CommentsPane(this.id, {super.key, this.scrollController});
+  const CommentsPane(this.id, {super.key, this.scrollController, this.visibility});
   final String id;
   final ScrollController? scrollController;
+  /// POST-3: the post's audience; unknown → pictures are uploaded privately (safe either way).
+  final String? visibility;
   @override
   State<CommentsPane> createState() => _CommentsPaneState();
 }
@@ -1948,7 +1967,7 @@ class _CommentsPaneState extends State<CommentsPane> {
         throw const AppFailure('Choose a picture or GIF under 10 MB.');
       }
       if (!mounted) return;
-      final uploaded = await repository(context).upload(path);
+      final uploaded = await repository(context).upload(path, endpoint: postUploadEndpoint(widget.visibility ?? 'unknown'));
       if (mounted) setState(() => attachmentUrl = uploaded['url'] as String);
     } catch (error) {
       if (mounted) notice(context, error.toString());

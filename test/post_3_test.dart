@@ -75,6 +75,20 @@ void main() {
     });
   });
 
+  group('private-first uploads (POST-3 A)', () {
+    test('restricted or unknown audiences upload privately; public as before', () {
+      expect(postUploadEndpoint('public'), 'media/upload');
+      expect(postUploadEndpoint('clan'), 'media/upload?purpose=post');
+      expect(postUploadEndpoint('private'), 'media/upload?purpose=post');
+      expect(postUploadEndpoint(null), 'media/upload?purpose=post');
+    });
+    test('a private upload reference is told apart from links and public URLs', () {
+      expect(isPrivatePostUpload('/api/v1/post-media/images/${'a' * 24}/x.webp'), isTrue);
+      expect(isPrivatePostUpload(link), isFalse);
+      expect(isPrivatePostUpload('https://cdn.example/images/a.webp'), isFalse);
+    });
+  });
+
   group('clan-only posts', () {
     test('labels', () {
       expect(postVisibilityLabel('clan'), 'Clan only');
