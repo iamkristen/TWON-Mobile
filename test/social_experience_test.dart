@@ -65,7 +65,7 @@ class Harness {
       if (r.path == 'users/me') {
         data = viewer;
       } else if (r.path == 'posts' && r.method == 'GET') {
-        data = empty ? [] : List.generate(12, samplePost);
+        data = empty ? [] : (fixtures['posts'] ?? List.generate(12, samplePost));
       } else if (RegExp(r'^posts/[^/]+/comments/[^/]+/like$').hasMatch(r.path)) {
         // As the API: a comment like answers with the post's comment list.
         final listKey = r.path.substring(0, r.path.indexOf('/comments/') + '/comments'.length);

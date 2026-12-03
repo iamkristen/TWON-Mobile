@@ -44,6 +44,15 @@ class PrivateLink {
   /// The stored file (`/api/v1/post-media/…`), the same in every link to it.
   final String ref;
 
+  /// ANON-MEDIA-1: the file itself (`images/<id>.webp`), the same whether a link names
+  /// it in the older form (`…/<account>/<id>`) or the opaque one (`…/v2/<id>`).
+  String get file {
+    final m = RegExp(
+      r'^/api/v1/post-media/(?:v2/)?(images|videos)/(?:[0-9a-f]{24}/)?([0-9a-f-]{36}\.[a-z0-9]+)$',
+    ).firstMatch(ref);
+    return m == null ? ref : '${m.group(1)}/${m.group(2)}';
+  }
+
   /// The account and sign-in the link was minted for (null: signed out).
   final String? viewer, session;
   final DateTime? expiresAt;
@@ -52,7 +61,7 @@ class PrivateLink {
   final bool staffGrant;
 
   /// Same file, same viewer, same sign-in.
-  String get identity => '${viewer ?? '-'}|${session ?? '-'}|$ref';
+  String get identity => '${viewer ?? '-'}|${session ?? '-'}|$file';
 
   bool expiredAt(DateTime now) =>
       expiresAt != null && !now.isBefore(expiresAt!);
@@ -377,7 +386,7 @@ class ProtectedLinkRefresher {
     final account = store.account;
     final links = await _linksFor(source, epoch);
     if (store.epoch != epoch || store.account != account) return null;
-    final url = links[link.ref];
+    final url = links[link.file];
     final fresh = url == null ? null : readPrivateLink(url);
     // Only a link minted for this same account (never another's, never staff).
     final mine = fresh != null && !fresh.staffGrant && fresh.viewer == account;
@@ -421,7 +430,7 @@ class ProtectedLinkRefresher {
       if (value is String) {
         if (!isPrivatePostMediaLink(value)) return;
         final link = readPrivateLink(value);
-        if (link != null) out[link.ref] = postMediaUrl(value, apiUrl: _origin);
+        if (link != null) out[link.file] = postMediaUrl(value, apiUrl: _origin);
       } else if (value is List) {
         for (final v in value) {
           scan(v, depth + 1);

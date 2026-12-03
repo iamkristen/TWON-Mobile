@@ -22,8 +22,10 @@ String postVisibilityLabel(String? visibility) => switch (visibility) {
 /// POST-3: where a post's (or a comment's) files are uploaded: privately unless the
 /// post is known to be public. A private upload is never public; only its uploader can
 /// use it, in their own post.
-String postUploadEndpoint(String? visibility) =>
-    visibility == 'public' ? 'media/upload' : 'media/upload?purpose=post';
+///
+/// ANON-MEDIA-1: an anonymous post's files are private too (a public file URL names its uploader).
+String postUploadEndpoint(String? visibility, {bool anonymous = false}) =>
+    visibility == 'public' && !anonymous ? 'media/upload' : 'media/upload?purpose=post';
 
 /// A private post upload reference (`/api/v1/post-media/…`, not an open link).
 bool isPrivatePostUpload(String value) =>

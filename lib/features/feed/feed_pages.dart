@@ -425,7 +425,7 @@ class _PostCardState extends State<PostCard> {
           snap: true,
           snapSizes: const [.78],
           shouldCloseOnMinExtent: true,
-          builder: (_, scrollController) => CommentsPane(id, scrollController: scrollController, visibility: post.text('visibility', 'public')),
+          builder: (_, scrollController) => CommentsPane(id, scrollController: scrollController, visibility: post.text('visibility', 'public'), anonymous: post.flag('isAnonymous')),
         ),
       ),
     );
@@ -1106,7 +1106,8 @@ class PostEditorState extends State<PostEditor> {
         final result = await api.upload(
           photo.path,
           // POST-3: a clan-only or private post's photos are uploaded privately (never public).
-          endpoint: postUploadEndpoint(visibility),
+          // ANON-MEDIA-1: an anonymous post's too.
+          endpoint: postUploadEndpoint(visibility, anonymous: anonymous),
           progress: (sent, total) {
             if (mounted) {
               setState(() => uploadProgress = total > 0 ? sent / total : null);
@@ -1176,11 +1177,11 @@ class PostEditorState extends State<PostEditor> {
       error = null;
     });
     try {
-      if (widget.id == null && visibility != 'public') {
+      if (widget.id == null && (visibility != 'public' || anonymous)) {
         for (var i = 0; i < photos.length; i++) {
           final path = photoPaths[photos[i]];
           if (isPrivatePostUpload(photos[i]) || path == null) continue;
-          final again = await repository(context).upload(path, endpoint: postUploadEndpoint(visibility));
+          final again = await repository(context).upload(path, endpoint: postUploadEndpoint(visibility, anonymous: anonymous));
           if (!mounted) return;
           photos[i] = again['url'] as String;
           photoPaths[photos[i]] = path;
@@ -1808,11 +1809,17 @@ class PostDetailPage extends StatelessWidget {
 }
 
 class CommentsPane extends StatefulWidget {
-  const CommentsPane(this.id, {super.key, this.scrollController, this.visibility});
+  const CommentsPane(this.id, {super.key, this.scrollController, this.visibility, this.anonymous = false});
   final String id;
   final ScrollController? scrollController;
   /// POST-3: the post's audience; unknown → pictures are uploaded privately (safe either way).
   final String? visibility;
+  /// ANON-MEDIA-1: pictures on an anonymous post are uploaded privately too.
+  final bool anonymous;
+
+  /// Where a comment picture is uploaded (POST-3: unknown audience → privately).
+  String get pictureEndpoint =>
+      postUploadEndpoint(visibility ?? 'unknown', anonymous: anonymous);
   @override
   State<CommentsPane> createState() => _CommentsPaneState();
 }
@@ -1982,7 +1989,7 @@ class _CommentsPaneState extends State<CommentsPane> {
         throw const AppFailure('Choose a picture or GIF under 10 MB.');
       }
       if (!mounted) return;
-      final uploaded = await repository(context).upload(path, endpoint: postUploadEndpoint(widget.visibility ?? 'unknown'));
+      final uploaded = await repository(context).upload(path, endpoint: widget.pictureEndpoint);
       if (mounted) setState(() => attachmentUrl = uploaded['url'] as String);
     } catch (error) {
       if (mounted) notice(context, error.toString());
