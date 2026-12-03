@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/api.dart';
+import 'core/server_notices.dart';
 import 'core/models.dart';
 import 'core/theme.dart';
 import 'core/realtime.dart';
@@ -50,6 +51,10 @@ class _TwonAppState extends State<TwonApp> with WidgetsBindingObserver {
   late final push = PushRegistration(widget.api, NoPushTokens());
   String pushUser = '';
   StreamSubscription<String>? pushOpened;
+  StreamSubscription<String>? noticeShown;
+
+  /// POST-4A: server notices (e.g. mention notifications limited) are shown app-wide.
+  final messenger = GlobalKey<ScaffoldMessengerState>();
   late final refresh = _AuthRefresh(auth);
   late final router = _router(auth, refresh);
   @override
@@ -59,6 +64,11 @@ class _TwonAppState extends State<TwonApp> with WidgetsBindingObserver {
     auth.beforeSignOut.add(push.stop);
     // A tapped notification opens its chat (when a platform token source is configured).
     pushOpened = push.openedChats.listen((id) => router.push('/messages/$id'));
+    noticeShown = serverNotices.messages.listen(
+      (message) => messenger.currentState?.showSnackBar(
+        SnackBar(content: Text(message), duration: const Duration(seconds: 6)),
+      ),
+    );
     engagementSession = auth.stream.listen((state) {
       final user = entityId(state.user);
       if (state.status == AuthStatus.authenticated && user != pushUser) {
@@ -95,6 +105,7 @@ class _TwonAppState extends State<TwonApp> with WidgetsBindingObserver {
     refresh.dispose();
     engagementSession?.cancel();
     pushOpened?.cancel();
+    noticeShown?.cancel();
     engagement.close();
     auth.close();
     theme.close();
@@ -122,6 +133,7 @@ class _TwonAppState extends State<TwonApp> with WidgetsBindingObserver {
         builder: (_, mode) => MaterialApp.router(
           title: 'TWON',
           debugShowCheckedModeBanner: false,
+          scaffoldMessengerKey: messenger,
           theme: twonTheme(Brightness.light),
           darkTheme: twonTheme(Brightness.dark),
           themeMode: mode,

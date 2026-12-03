@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'models.dart';
 import 'response_cache.dart';
 import 'token_store.dart';
+import 'server_notices.dart';
 
 abstract class AppRepository {
   Future<Json> envelope(
@@ -219,6 +220,8 @@ class DioRepository implements AppRepository {
       }
       if (method != 'GET') {
         cache.clear(); // a write may change any cached read
+        // POST-4A: e.g. mention notifications limited by the hourly budget (additive meta).
+        serverNotices.report(result['meta']);
       } else if (cacheKey != null && generation == _generation) {
         cache.put(cacheKey, result);
       }
@@ -590,7 +593,12 @@ class DioRepository implements AppRepository {
       final code = detail['code']?.toString() ?? '';
       final retryAfter = _retryAfter(error.response?.headers);
       throw AppFailure(
-        errorCopy(code, detail['message']?.toString() ?? 'Upload failed. Please select the file again.', retryAfter: retryAfter),
+        errorCopy(
+          code,
+          detail['message']?.toString() ??
+              'Upload failed. Please select the file again.',
+          retryAfter: retryAfter,
+        ),
         code: code,
         status: error.response?.statusCode,
         retryAfter: retryAfter,
