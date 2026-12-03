@@ -593,12 +593,7 @@ class DioRepository implements AppRepository {
       final code = detail['code']?.toString() ?? '';
       final retryAfter = _retryAfter(error.response?.headers);
       throw AppFailure(
-        errorCopy(
-          code,
-          detail['message']?.toString() ??
-              'Upload failed. Please select the file again.',
-          retryAfter: retryAfter,
-        ),
+        errorCopy(code, detail['message']?.toString() ?? 'Upload failed. Please select the file again.', retryAfter: retryAfter),
         code: code,
         status: error.response?.statusCode,
         retryAfter: retryAfter,
