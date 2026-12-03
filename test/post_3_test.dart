@@ -12,6 +12,8 @@ import 'package:twon_mobile/core/models.dart';
 import 'package:twon_mobile/core/post_media.dart';
 import 'package:twon_mobile/features/feed/feed_pages.dart';
 import 'package:twon_mobile/shared/widgets.dart';
+import 'package:twon_mobile/shared/protected_image.dart';
+import 'package:twon_mobile/core/protected_media.dart';
 
 /// POST-3 on Mobile: clan-only posts (offered for a clan's posts only, labelled)
 /// and private post media, which arrive as short-lived API links opened from the
@@ -61,9 +63,12 @@ void main() {
     });
 
     testWidgets('an image shows the private link from the API origin', (tester) async {
+      protectedMedia.fetcher = (_) async => throw const ProtectedMediaUnreachable();
       await tester.pumpWidget(const MaterialApp(home: Scaffold(body: BrandImage(link))));
-      final image = tester.widget<CachedNetworkImage>(find.byType(CachedNetworkImage));
-      expect(image.imageUrl, '${Uri.parse(AppConfig.apiUrl).origin}$link');
+      // POST-4B (F1): memory only, never the disk cache.
+      expect(find.byType(CachedNetworkImage), findsNothing);
+      final image = tester.widget<ProtectedPostImage>(find.byType(ProtectedPostImage));
+      expect(image.url, '${Uri.parse(AppConfig.apiUrl).origin}$link');
     });
 
     testWidgets('a private video link is a play tile, not an image', (tester) async {

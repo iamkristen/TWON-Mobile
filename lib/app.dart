@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/api.dart';
 import 'core/server_notices.dart';
+import 'core/protected_media.dart';
 import 'core/models.dart';
 import 'core/theme.dart';
 import 'core/realtime.dart';
@@ -86,6 +87,10 @@ class _TwonAppState extends State<TwonApp> with WidgetsBindingObserver {
     });
     auth.bootstrap();
   }
+
+  /// POST-4B: kept private media bytes are the first thing given back.
+  @override
+  void didHaveMemoryPressure() => protectedMedia.trim();
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {

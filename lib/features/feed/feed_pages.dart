@@ -15,6 +15,8 @@ import '../../core/env_config.dart';
 import '../../core/collection_cubit.dart';
 import '../../core/theme.dart';
 import '../../shared/widgets.dart';
+import '../../shared/protected_image.dart';
+import '../../core/protected_media.dart';
 import '../../shared/forms.dart';
 import '../auth/auth_cubit.dart';
 import '../account/account_pages.dart';
@@ -708,7 +710,11 @@ class _PostCardState extends State<PostCard> {
               padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
               child: GestureDetector(
                 onDoubleTap: () => like(onlyLike: true),
-                child: PostMediaGallery(urls: post.strings('media')),
+                // POST-4B: private images renew expired links from this post.
+                child: ProtectedMediaScope(
+                  source: ProtectedMediaSource.post(post.id),
+                  child: PostMediaGallery(urls: post.strings('media')),
+                ),
               ),
             ),
           Padding(
@@ -846,11 +852,20 @@ String relativePostTime(String value) {
 class PostMediaGallery extends StatelessWidget {
   const PostMediaGallery({super.key, required this.urls});
   final List<String> urls;
-  void open(BuildContext c, int index) => Navigator.of(c).push(
-    MaterialPageRoute<void>(
-      builder: (_) => _PhotoViewer(urls: urls, index: index),
-    ),
-  );
+  void open(BuildContext c, int index) {
+    // The viewer is another route: it keeps the post's scope (POST-4B).
+    final source = ProtectedMediaScope.maybeOf(c);
+    Navigator.of(c).push(
+      MaterialPageRoute<void>(
+        builder: (_) {
+          final viewer = _PhotoViewer(urls: urls, index: index);
+          return source == null
+              ? viewer
+              : ProtectedMediaScope(source: source, child: viewer);
+        },
+      ),
+    );
+  }
   @override
   Widget build(BuildContext c) {
     if (urls.length == 1) {
@@ -2038,18 +2053,25 @@ class _CommentsPaneState extends State<CommentsPane> {
                 if (row.text('attachmentUrl').isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: GestureDetector(
+                    child: ProtectedMediaScope(
+                      // POST-4B: a private picture renews its link from the comments.
+                      source: ProtectedMediaSource.comments(widget.id),
+                      child: GestureDetector(
                       onTap: () => showDialog<void>(
                         context: c,
                         builder: (dialog) => Dialog(
-                          child: Stack(children: [
+                          child: ProtectedMediaScope(
+                            source: ProtectedMediaSource.comments(widget.id),
+                            child: Stack(children: [
                             InteractiveViewer(child: BrandImage(row.text('attachmentUrl'), height: 320, fit: BoxFit.contain)),
                             Positioned(right: 4, top: 4, child: IconButton(
                               tooltip: 'Close picture', onPressed: () => Navigator.pop(dialog), icon: const Icon(Icons.close))),
                           ]),
+                          ),
                         ),
                       ),
                       child: BrandImage(row.text('attachmentUrl'), height: 150, fit: BoxFit.contain),
+                    ),
                     ),
                   ),
                 Row(children: [

@@ -6,6 +6,7 @@ import 'models.dart';
 import 'response_cache.dart';
 import 'token_store.dart';
 import 'server_notices.dart';
+import 'protected_media.dart';
 
 abstract class AppRepository {
   Future<Json> envelope(
@@ -110,10 +111,15 @@ class DioRepository implements AppRepository {
   int _generation = 0;
   final expired = StreamController<void>.broadcast();
   final tokensChanged = StreamController<void>.broadcast();
-  Future<void> restore() async => session = await store.read();
+  Future<void> restore() async {
+    session = await store.read();
+    protectedMedia.useAccount(entityId(session?['user']));
+  }
   Future<void> saveSession(Json value) async {
     final tokenChanged = session?['accessToken'] != value['accessToken'];
     if (tokenChanged) cache.clear(); // never across accounts or sessions
+    // POST-4B: private post media are held for one account only.
+    protectedMedia.useAccount(entityId(value['user']));
     await store.write(value);
     session = value;
     _generation++;
@@ -122,6 +128,8 @@ class DioRepository implements AppRepository {
 
   Future<void> clearSession() async {
     cache.clear();
+    protectedMedia.useAccount(null); // POST-4B: signed out or expired
+    protectedMedia.purge();
     _generation++;
     session = null;
     await store.clear();
@@ -220,6 +228,8 @@ class DioRepository implements AppRepository {
       }
       if (method != 'GET') {
         cache.clear(); // a write may change any cached read
+        // POST-4B: the user's own action may end access to private media.
+        if (endsMediaAccess(method, path)) protectedMedia.purge();
         // POST-4A: e.g. mention notifications limited by the hourly budget (additive meta).
         serverNotices.report(result['meta']);
       } else if (cacheKey != null && generation == _generation) {

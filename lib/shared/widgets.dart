@@ -14,6 +14,7 @@ import '../core/collection_cubit.dart';
 import '../core/responsive_media.dart';
 import '../core/theme.dart';
 import 'brand_motion.dart';
+import 'protected_image.dart';
 
 AppRepository repository(BuildContext context) => context.read<AppRepository>();
 String dateLabel(String value) {
@@ -94,7 +95,21 @@ class BrandImage extends StatelessWidget {
     return responsiveImageUrl(_src, logicalWidth * (media?.devicePixelRatio ?? 1));
   }
 
-  Widget _network(BuildContext context, String imageUrl) => CachedNetworkImage(
+  Widget _network(BuildContext context, String imageUrl) =>
+      // POST-4B (F1): private post media are never written to the disk cache.
+      isPrivatePostMediaLink(url)
+      ? ProtectedPostImage(
+          imageUrl,
+          height: height,
+          width: width,
+          fit: fit,
+          cacheWidth: decodeWidth(
+            width ?? MediaQuery.maybeOf(context)?.size.width ?? 0,
+            MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1,
+            cover: fit == BoxFit.cover,
+          ),
+        )
+      : CachedNetworkImage(
     imageUrl: imageUrl,
     height: height,
     width: width,
@@ -137,9 +152,18 @@ class _MediaLinkTile extends StatelessWidget {
       child: Material(
         color: Theme.of(context).colorScheme.surfaceContainer,
         child: InkWell(
-          onTap: () => openUrl(url).catchError((Object error) {
-            if (context.mounted) notice(context, error.toString());
-          }),
+          onTap: () async {
+            try {
+              // POST-4B (F6): an expired private link is renewed first.
+              final current = await currentPrivateLink(context, url);
+              if (current == null) {
+                throw const AppFailure('This file is no longer available.');
+              }
+              await openUrl(current);
+            } catch (error) {
+              if (context.mounted) notice(context, error.toString());
+            }
+          },
           child: SizedBox(
             height: height.isFinite ? height : null,
             width: width,
