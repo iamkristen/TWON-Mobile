@@ -183,20 +183,80 @@ class PostEngagementCubit extends Cubit<PostEngagementState> {
   }
 }
 
+/// POST-4C: a thread's replies on the server: how many, and where they continue.
+class CommentThreadInfo {
+  const CommentThreadInfo(this.replyCount, this.repliesCursor);
+  final int replyCount;
+  final String? repliesCursor;
+}
+
 class CommentsState {
   const CommentsState({
     this.items = const [],
     this.loading = false,
     this.busy = false,
     this.error,
+    this.nextCursor,
+    this.count,
+    this.threads = const {},
+    this.loadingMore = const {},
+    this.moreError,
   });
+
+  /// Loaded comments (threads and their loaded replies), oldest first.
   final List<Entity> items;
   final bool loading, busy;
   final String? error;
+
+  /// POST-4C: where earlier threads continue (null: all loaded).
+  final String? nextCursor;
+
+  /// POST-4C: comments this viewer can see on the post (not all are loaded).
+  final int? count;
+  final Map<String, CommentThreadInfo> threads;
+
+  /// `threads` or `replies:<id>` while loading more.
+  final Set<String> loadingMore;
+  final String? moreError;
+
+  CommentsState copyWith({
+    List<Entity>? items,
+    bool? loading,
+    bool? busy,
+    String? error,
+    String? nextCursor,
+    bool clearCursor = false,
+    int? count,
+    Map<String, CommentThreadInfo>? threads,
+    Set<String>? loadingMore,
+    String? moreError,
+    bool clearMoreError = false,
+  }) => CommentsState(
+    items: items ?? this.items,
+    loading: loading ?? false,
+    busy: busy ?? false,
+    // As before: an error shows until the next change of state.
+    error: error,
+    nextCursor: clearCursor ? null : (nextCursor ?? this.nextCursor),
+    count: count ?? this.count,
+    threads: threads ?? this.threads,
+    loadingMore: loadingMore ?? this.loadingMore,
+    moreError: clearMoreError ? null : (moreError ?? this.moreError),
+  );
 }
 
-/// The API returns a complete comment snapshot. Serialize writes so an older
-/// like/edit response cannot overwrite a newer reply or deletion.
+/// POST-4C page sizes: threads per page (newest first), replies shown with each, replies per further page.
+const commentPageThreads = 20, commentPreviewReplies = 3, commentPageReplies = 50;
+
+/// The thread a comment belongs to (the server names it; its own id for a thread).
+String commentThreadOf(Entity c) {
+  final t = c.text('threadId');
+  return t.isEmpty ? c.id : t;
+}
+
+/// Comments are read by page (POST-4C) and each change returns just the changed
+/// comment, applied in place. Writes are serialized so an older response cannot
+/// overwrite a newer reply or deletion.
 class CommentsCubit extends Cubit<CommentsState> {
   CommentsCubit(this.api, this.postId, this.posts)
     : _session = posts.session,
@@ -207,24 +267,106 @@ class CommentsCubit extends Cubit<CommentsState> {
   final int _session;
   bool get active => !isClosed && posts.session == _session;
   int _generation = 0;
+  static const _compact = {'result': 'comment'};
 
+  static List<Entity> _merge(List<Entity> held, Iterable<Json> incoming) {
+    final have = {for (final c in held) c.id};
+    final out = [...held, for (final c in incoming) if (have.add(entityId(c))) Entity(c)];
+    // Oldest first, as the thread has always been shown.
+    out.sort((a, b) {
+      final t = a.text('createdAt').compareTo(b.text('createdAt'));
+      return t != 0 ? t : a.id.compareTo(b.id);
+    });
+    return out;
+  }
+
+  static Map<String, CommentThreadInfo> _threads(Map<String, CommentThreadInfo> into, Object? rows) => {
+    ...into,
+    for (final t in asRows(rows))
+      '${t['id']}': CommentThreadInfo((t['replyCount'] as num?)?.toInt() ?? 0, t['repliesCursor'] as String?),
+  };
+
+  /// Loads the newest page of threads; a reload re-fills as many threads as were open.
   Future<void> load() async {
     if (!active || state.busy || state.loading) return;
     final generation = ++_generation;
-    emit(CommentsState(items: state.items, loading: true));
+    final open = state.items.where((c) => commentThreadOf(c) == c.id).length;
+    final want = open > commentPageThreads ? open : commentPageThreads;
+    emit(state.copyWith(loading: true));
     try {
-      final result = await api.request('posts/$postId/comments');
+      var items = <Entity>[];
+      var threads = <String, CommentThreadInfo>{};
+      String? cursor;
+      var count = 0, got = 0;
+      do {
+        final left = want - got;
+        final page = asJson(await api.request('posts/$postId/comments/threads', query: {
+          'order': 'newest',
+          'limit': left > 30 ? 30 : left,
+          'replies': commentPreviewReplies,
+          'cursor': ?cursor,
+        }));
+        items = _merge(items, asRows(page['comments']));
+        threads = _threads(threads, page['threads']);
+        got += asRows(page['threads']).length;
+        cursor = page['nextCursor'] as String?;
+        count = (page['count'] as num?)?.toInt() ?? items.length;
+        // Further pages only to re-fill what was open (a first load is one page).
+      } while (cursor != null && got < open);
       if (active && generation == _generation) {
-        emit(CommentsState(items: asRows(result).map(Entity.new).toList()));
-        posts.acceptCommentCount(postId, state.items.length);
+        emit(CommentsState(items: items, nextCursor: cursor, count: count, threads: threads));
+        posts.acceptCommentCount(postId, count);
       }
     } catch (error) {
       if (active && generation == _generation) {
-        emit(CommentsState(items: state.items, error: error.toString()));
+        emit(state.copyWith(error: error.toString()));
       }
     }
   }
 
+  Future<void> _more(String key, Future<void> Function() work) async {
+    if (!active || state.loadingMore.contains(key)) return;
+    emit(state.copyWith(loadingMore: {...state.loadingMore, key}, clearMoreError: true));
+    try {
+      await work();
+    } catch (_) {
+      if (active) emit(state.copyWith(moreError: key));
+    } finally {
+      if (active) emit(state.copyWith(loadingMore: {...state.loadingMore}..remove(key)));
+    }
+  }
+
+  /// Earlier threads (before the oldest loaded).
+  Future<void> loadEarlier() => _more('threads', () async {
+    final cursor = state.nextCursor;
+    if (cursor == null) return;
+    final page = asJson(await api.request('posts/$postId/comments/threads', query: {
+      'order': 'newest', 'limit': commentPageThreads, 'replies': commentPreviewReplies, 'cursor': cursor,
+    }));
+    if (!active) return;
+    emit(CommentsState(
+      items: _merge(state.items, asRows(page['comments'])),
+      nextCursor: page['nextCursor'] as String?,
+      count: (page['count'] as num?)?.toInt() ?? state.count,
+      threads: _threads(state.threads, page['threads']),
+      loadingMore: state.loadingMore,
+    ));
+  });
+
+  /// A thread's further replies.
+  Future<void> loadReplies(String threadId) => _more('replies:$threadId', () async {
+    final cursor = state.threads[threadId]?.repliesCursor;
+    if (cursor == null) return;
+    final page = asJson(await api.request('posts/$postId/comments/$threadId/replies', query: {'cursor': cursor, 'limit': commentPageReplies}));
+    if (!active) return;
+    emit(state.copyWith(
+      items: _merge(state.items, asRows(page['comments'])),
+      count: (page['count'] as num?)?.toInt(),
+      threads: {...state.threads, threadId: CommentThreadInfo((page['replyCount'] as num?)?.toInt() ?? 0, page['nextCursor'] as String?)},
+    ));
+  });
+
+  /// One change; the server answers with just the changed comment (or what was removed).
   Future<void> write(
     String path, {
     required String method,
@@ -237,34 +379,64 @@ class CommentsCubit extends Cubit<CommentsState> {
       throw const AppFailure('Please wait for the current comment action.');
     }
     ++_generation;
-    emit(CommentsState(items: state.items, busy: true));
+    emit(state.copyWith(busy: true));
     try {
-      final result = await api.request(path, method: method, body: body);
+      final result = asJson(await api.request(path, method: method, body: body, query: _compact));
       if (posts.session != _session) return;
+      final count = (result['count'] as num?)?.toInt();
       // A dismissed sheet must still update the cards behind it.
-      if (creates) {
-        posts.accept(Entity(asJson(result)));
-      } else {
-        posts.acceptCommentCount(postId, asRows(result).length);
-      }
+      if (count != null) posts.acceptCommentCount(postId, count);
       if (isClosed) return;
-      if (creates) {
-        // Submission succeeded even if refreshing the list fails. Never resend it.
-        emit(CommentsState(items: state.items));
-        await load();
-      } else {
-        emit(CommentsState(items: asRows(result).map(Entity.new).toList()));
-        if (refreshPost) {
-          try {
-            await posts.refresh(postId);
-          } catch (_) {
-            /* Keep the confirmed comment snapshot. */
+      if (result.containsKey('removedIds')) {
+        final gone = {for (final id in (result['removedIds'] as List? ?? const [])) '$id'};
+        final threads = {...state.threads};
+        for (final c in state.items.where((c) => gone.contains(c.id))) {
+          final thread = commentThreadOf(c);
+          if (thread == c.id) {
+            threads.remove(thread);
+          } else if (!gone.contains(thread) && threads[thread] != null) {
+            final t = threads[thread]!;
+            threads[thread] = CommentThreadInfo(t.replyCount > 0 ? t.replyCount - 1 : 0, t.repliesCursor);
           }
+        }
+        emit(state.copyWith(items: state.items.where((c) => !gone.contains(c.id)).toList(), threads: threads, count: count));
+      } else {
+        final comment = asJson(result['comment']);
+        if (comment.isEmpty) {
+          // It can no longer be shown here: read the comments again.
+          emit(state.copyWith());
+          await load();
+          return;
+        }
+        final fresh = Entity(comment);
+        final threads = {...state.threads};
+        if (creates) {
+          final thread = commentThreadOf(fresh);
+          if (thread == fresh.id) {
+            threads[thread] = const CommentThreadInfo(0, null);
+          } else if (threads[thread] != null) {
+            final t = threads[thread]!;
+            threads[thread] = CommentThreadInfo(t.replyCount + 1, t.repliesCursor);
+          }
+        }
+        emit(state.copyWith(
+          items: creates
+              ? _merge(state.items, [comment])
+              : [for (final c in state.items) c.id == fresh.id ? fresh : c],
+          threads: threads,
+          count: count,
+        ));
+      }
+      if (!creates && refreshPost) {
+        try {
+          await posts.refresh(postId);
+        } catch (_) {
+          /* Keep the confirmed comment. */
         }
       }
     } catch (error) {
       if (active) {
-        emit(CommentsState(items: state.items, error: error.toString()));
+        emit(state.copyWith(error: error.toString()));
       }
       rethrow;
     }
@@ -301,7 +473,7 @@ class CommentsCubit extends Cubit<CommentsState> {
         ? (latest.data['likeCount'] as num).toInt()
         : latest.strings('likes').length;
     emit(
-      CommentsState(
+      state.copyWith(
         items: [
           for (final item in state.items)
             if (item.id == comment.id)
@@ -326,7 +498,7 @@ class CommentsCubit extends Cubit<CommentsState> {
     } on AppFailure catch (error) {
       if (!active) rethrow;
       if (isDefinitiveFailure(error)) {
-        emit(CommentsState(items: before, error: error.toString()));
+        emit(state.copyWith(items: before, error: error.toString()));
       } else {
         await load();
       }

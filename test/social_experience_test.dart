@@ -43,6 +43,33 @@ Json samplePost(int i) => {
   'media': <String>[],
 };
 
+/// POST-4C: a page of threads as the API sends it, from a comment list fixture
+/// (each comment's thread is its top-level ancestor, as the server works it out).
+Json threadsPageOf(Object? fixture) {
+  final list = (fixture as List? ?? const []).map((c) => asJson(c)).toList();
+  final byId = {for (final c in list) entityId(c): c};
+  String threadOf(Json c) {
+    var current = c;
+    final seen = <String>{};
+    while (true) {
+      final parent = byId['${current['parentCommentId'] ?? ''}'];
+      if (parent == null || !seen.add(entityId(parent))) return entityId(current);
+      current = parent;
+    }
+  }
+  final comments = [for (final c in list) {...c, 'threadId': threadOf(c)}];
+  final roots = comments.where((c) => c['threadId'] == entityId(c)).toList();
+  return {
+    'comments': comments,
+    'threads': [
+      for (final r in roots) {'id': entityId(r), 'replyCount': comments.where((c) => c['threadId'] == entityId(r) && c != r).length, 'repliesCursor': null},
+    ],
+    'nextCursor': null,
+    'count': comments.length,
+    'threadCount': roots.length,
+  };
+}
+
 class Harness {
   final calls = <RequestOptions>[];
   final store = MemoryStore();
@@ -52,6 +79,7 @@ class Harness {
     bool likeFails = false,
     Json fixtures = const {},
     Map<String, String> nextCursors = const {},
+    Set<String> failing = const {},
   }) {
     store.value = {
       'accessToken': 'local-test',
@@ -61,22 +89,39 @@ class Harness {
     api = DioRepository(baseUrl: 'https://test.invalid/api/v1', store: store);
     api.dio.httpClientAdapter = ApiAdapter((r) async {
       calls.add(r);
+      // POST-4C: a path that fails (a server error), for retry states.
+      if (failing.contains(r.path)) {
+        return ResponseBody.fromString(jsonEncode({'success': false, 'message': 'Unavailable'}), 503, headers: {
+          Headers.contentTypeHeader: ['application/json'],
+        });
+      }
       Object? data = [];
       if (r.path == 'users/me') {
         data = viewer;
       } else if (r.path == 'posts' && r.method == 'GET') {
         data = empty ? [] : (fixtures['posts'] ?? List.generate(12, samplePost));
+      } else if (RegExp(r'^posts/[^/]+/comments/threads$').hasMatch(r.path)) {
+        // POST-4C: as the API, a page of threads, here from the post's comment list fixture.
+        data = threadsPageOf(fixtures[r.path.substring(0, r.path.length - '/threads'.length)]);
       } else if (RegExp(r'^posts/[^/]+/comments/[^/]+/like$').hasMatch(r.path)) {
-        // As the API: a comment like answers with the post's comment list.
+        // As the API (POST-4C, `result=comment`): a comment like answers with that comment.
         final listKey = r.path.substring(0, r.path.indexOf('/comments/') + '/comments'.length);
         final commentId = r.path.split('/')[3];
         final list = (fixtures[listKey] as List? ?? const []).map((c) => asJson(c)).toList();
-        data = [
+        final liked = [
           for (final c in list)
-            c['id'] == commentId
-                ? {...c, 'likes': r.method == 'POST' ? ['viewer'] : [], 'likeCount': (c['likeCount'] as num) + (r.method == 'POST' ? 1 : -1)}
-                : c,
+            if (c['id'] == commentId)
+              {...c, 'likes': r.method == 'POST' ? ['viewer'] : [], 'likeCount': (c['likeCount'] as num) + (r.method == 'POST' ? 1 : -1)},
         ];
+        data = {'comment': liked.isEmpty ? null : liked.first, 'count': list.length};
+      } else if (RegExp(r'^posts/[^/]+/comments$').hasMatch(r.path) && r.method == 'POST') {
+        // POST-4C (`result=comment`): the new comment and the visible count.
+        final body = asJson(r.data);
+        final list = fixtures[r.path] as List? ?? const [];
+        data = {
+          'comment': {'id': 'new-${calls.length}', 'authorId': viewer, 'text': body['text'], 'parentCommentId': body['parentCommentId'], 'likes': [], 'likeCount': 0, 'createdAt': DateTime.now().toIso8601String()},
+          'count': list.length + 1,
+        };
       } else if (r.path.endsWith('/like')) {
         if (likeFails) {
           return ResponseBody.fromString(
@@ -104,7 +149,9 @@ class Harness {
       }
       final fixtureKey =
           '${r.path}${r.queryParameters['cursor'] == null ? '' : ':${r.queryParameters['cursor']}'}';
-      if (fixtures.containsKey(fixtureKey)) data = fixtures[fixtureKey];
+      // A comment list fixture answers reads only (writes answer as above).
+      final commentWrite = r.method != 'GET' && RegExp(r'^posts/[^/]+/comments$').hasMatch(r.path);
+      if (fixtures.containsKey(fixtureKey) && !commentWrite) data = fixtures[fixtureKey];
       return ResponseBody.fromString(
         jsonEncode({
           'success': true,

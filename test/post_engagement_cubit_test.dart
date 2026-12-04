@@ -5,6 +5,15 @@ import 'package:twon_mobile/core/api.dart';
 import 'package:twon_mobile/core/models.dart';
 import 'package:twon_mobile/features/feed/post_engagement_cubit.dart';
 
+/// POST-4C: a page of threads as the API sends it, from a plain list (all top-level).
+Json threadsPage(List<Json> comments) => {
+  'comments': [for (final c in comments) {...c, 'threadId': c['_id']}],
+  'threads': [for (final c in comments) {'id': c['_id'], 'replyCount': 0, 'repliesCursor': null}],
+  'nextCursor': null,
+  'count': comments.length,
+  'threadCount': comments.length,
+};
+
 class EngagementApi implements AppRepository {
   EngagementApi(this.respond);
   final Future<dynamic> Function(String, String, Object?) respond;
@@ -17,7 +26,7 @@ class EngagementApi implements AppRepository {
 
 void main() {
   test('initial comments load completes and updates the shared count', () async {
-    final api = EngagementApi((path, method, body) async => [{'_id': 'comment', 'text': 'Hello'}]);
+    final api = EngagementApi((path, method, body) async => threadsPage([{'_id': 'comment', 'text': 'Hello'}]));
     final posts = PostEngagementCubit(api);
     final comments = CommentsCubit(api, 'post', posts);
     await comments.load();
@@ -60,15 +69,15 @@ void main() {
   test('a stale list response cannot overwrite a confirmed comment mutation', () async {
     final oldList = Completer<dynamic>();
     final api = EngagementApi((path, method, body) async {
-      if (method == 'DELETE') return <Json>[];
-      if (path.endsWith('/comments')) return oldList.future;
+      if (method == 'DELETE') return {'removedIds': ['comment'], 'count': 0};
+      if (path.endsWith('/comments/threads')) return oldList.future;
       return {'_id': 'post', 'commentCount': 0};
     });
     final posts = PostEngagementCubit(api);
     final comments = CommentsCubit(api, 'post', posts);
     final loading = comments.load();
     await comments.remove('comment');
-    oldList.complete([{'_id': 'comment', 'text': 'Deleted'}]);
+    oldList.complete(threadsPage([{'_id': 'comment', 'text': 'Deleted'}]));
     await loading;
     expect(comments.state.items, isEmpty);
     expect(comments.state.loading, isFalse);

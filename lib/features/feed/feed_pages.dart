@@ -1864,6 +1864,9 @@ class _CommentsPaneState extends State<CommentsPane> {
   Future<void> _loadComments() => commentsCubit.load();
 
   String _threadId(Entity comment) {
+    // POST-4C: the server names the thread (a reply's parent may not be loaded).
+    final named = comment.text('threadId');
+    if (named.isNotEmpty && _comments.any((c) => c.id == named)) return named;
     final byId = {for (final c in _comments) c.id: c};
     final seen = <String>{comment.id};
     var current = comment;
@@ -2061,14 +2064,14 @@ class _CommentsPaneState extends State<CommentsPane> {
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: ProtectedMediaScope(
-                      // POST-4B: a private picture renews its link from the comments.
-                      source: ProtectedMediaSource.comments(widget.id),
+                      // POST-4B: a private picture renews its link (POST-4C: from that comment alone).
+                      source: ProtectedMediaSource.comment(widget.id, row.id),
                       child: GestureDetector(
                       onTap: () => showDialog<void>(
                         context: c,
                         builder: (dialog) => Dialog(
                           child: ProtectedMediaScope(
-                            source: ProtectedMediaSource.comments(widget.id),
+                            source: ProtectedMediaSource.comment(widget.id, row.id),
                             child: Stack(children: [
                             InteractiveViewer(child: BrandImage(row.text('attachmentUrl'), height: 320, fit: BoxFit.contain)),
                             Positioned(right: 4, top: 4, child: IconButton(
@@ -2127,21 +2130,43 @@ class _CommentsPaneState extends State<CommentsPane> {
   List<Widget> _threadWidgets(BuildContext c, Entity root) {
     final replies = _comments.where((row) => row.id != root.id && _threadId(row) == root.id).toList();
     final expanded = expandedReplies.contains(root.id);
+    // POST-4C: the server's reply count (not every reply is loaded).
+    final info = commentsCubit.state.threads[root.id];
+    final total = (info?.replyCount ?? 0) > replies.length ? info!.replyCount : replies.length;
+    final more = info?.repliesCursor != null;
+    final loadingMore = commentsCubit.state.loadingMore.contains('replies:${root.id}');
+    final failed = commentsCubit.state.moreError == 'replies:${root.id}';
+    final style = TextStyle(fontSize: 12, color: Theme.of(c).colorScheme.onSurfaceVariant);
     return [
       _commentRow(c, root, 0),
       for (final row in expanded ? replies : replies.take(1)) _commentRow(c, row, 1),
-      if (replies.length > 1)
+      if (total > 1)
         Padding(
           padding: const EdgeInsets.only(left: 46, bottom: 8),
           child: Align(
             alignment: Alignment.centerLeft,
             child: TextButton(
-              onPressed: () => setState(() {
-                if (expanded) { expandedReplies.remove(root.id); } else { expandedReplies.add(root.id); }
-              }),
-              child: Text(expanded ? 'Show fewer replies' : 'Show all replies (${replies.length})',
-                style: TextStyle(fontSize: 12, color: Theme.of(c).colorScheme.onSurfaceVariant)),
+              onPressed: () {
+                if (!expanded && more) commentsCubit.loadReplies(root.id);
+                setState(() {
+                  if (expanded) { expandedReplies.remove(root.id); } else { expandedReplies.add(root.id); }
+                });
+              },
+              child: Text(expanded ? 'Show fewer replies' : 'Show all replies ($total)', style: style),
             ),
+          ),
+        ),
+      if (expanded && more)
+        Padding(
+          padding: const EdgeInsets.only(left: 46, bottom: 8),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: loadingMore
+                ? const Padding(padding: EdgeInsets.all(8), child: SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)))
+                : TextButton(
+                    onPressed: () => commentsCubit.loadReplies(root.id),
+                    child: Text(failed ? 'Could not load replies. Try again' : 'Load more replies (${total - replies.length})', style: style),
+                  ),
           ),
         ),
     ];
@@ -2164,6 +2189,20 @@ class _CommentsPaneState extends State<CommentsPane> {
               if (_error != null) ErrorPanel(_error!, retry: () => _loadComments()),
               if (!_loading && _error == null && _comments.isEmpty)
                 const Padding(padding: EdgeInsets.all(24), child: Text('Be the first to comment.', textAlign: TextAlign.center)),
+              // POST-4C: the newest threads load first; earlier ones on request.
+              if (state.nextCursor != null && _comments.isNotEmpty)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: state.loadingMore.contains('threads')
+                      ? const Padding(padding: EdgeInsets.all(8), child: SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)))
+                      : TextButton(
+                          onPressed: commentsCubit.loadEarlier,
+                          child: Text(
+                            state.moreError == 'threads' ? 'Could not load earlier comments. Try again' : 'Load earlier comments',
+                            style: TextStyle(fontSize: 12, color: Theme.of(c).colorScheme.onSurfaceVariant),
+                          ),
+                        ),
+                ),
               for (final root in _comments.where((row) => _threadId(row) == row.id))
                 ..._threadWidgets(c, root),
             ],

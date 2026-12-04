@@ -338,14 +338,18 @@ class ProtectedImage extends ImageProvider<ProtectedImage> {
   String toString() => 'ProtectedImage(#$epoch)'; // never the link
 }
 
-/// Where a renewed link can be read: a post (`posts/<id>`) or its comments
-/// (`posts/<id>/comments`). Both are the normal authenticated reads, so every
-/// access rule is applied again.
+/// Where a renewed link can be read: a post (`posts/<id>`), its comments
+/// (`posts/<id>/comments`) or one comment. All are the normal authenticated
+/// reads, so every access rule is applied again.
 @immutable
 class ProtectedMediaSource {
   const ProtectedMediaSource.post(String postId) : path = 'posts/$postId';
   const ProtectedMediaSource.comments(String postId)
     : path = 'posts/$postId/comments';
+
+  /// POST-4C: one comment (`posts/<id>/comments/<commentId>`): a small read, the same checks.
+  const ProtectedMediaSource.comment(String postId, String commentId)
+    : path = 'posts/$postId/comments/$commentId';
   final String path;
 }
 

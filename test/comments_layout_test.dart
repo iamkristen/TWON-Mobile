@@ -61,7 +61,9 @@ void main() {
       expect((sent.data as Map)['clientRequestId'], matches(RegExp(r'^[A-Za-z0-9_-]{8,64}$')));
       tester.view.resetViewInsets();
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Comment options'));
+      // POST-4C: the sent reply now shows (the API answers with it), so the viewer has two comments.
+      expect(find.text('Count me in'), findsOneWidget);
+      await tester.tap(find.byTooltip('Comment options').first);
       await tester.pumpAndSettle();
       expect(find.text('Edit'), findsOneWidget);
       expect(find.text('Delete'), findsOneWidget);

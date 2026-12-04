@@ -101,10 +101,16 @@ void main() {
     () async {
       final response = Completer<dynamic>();
       final api = FakeApi((path, method) {
-        if (path.endsWith('/comments')) {
-          return Future.value([
-            {'_id': 'c1', 'text': 'hi', 'likes': <String>[], 'likeCount': 0},
-          ]);
+        if (path.endsWith('/comments/threads')) {
+          // POST-4C: comments arrive as a page of threads.
+          return Future.value({
+            'comments': [
+              {'_id': 'c1', 'text': 'hi', 'likes': <String>[], 'likeCount': 0, 'threadId': 'c1'},
+            ],
+            'threads': [{'id': 'c1', 'replyCount': 0, 'repliesCursor': null}],
+            'nextCursor': null,
+            'count': 1,
+          });
         }
         return response.future;
       });
