@@ -739,7 +739,8 @@ void main() {
         await tester.tap(find.bySemanticsLabel('Play video'));
         await tester.pumpAndSettle();
         expect(api.reads, ['posts/p1']);
-        expect(find.text('This file is no longer available.'), findsOneWidget);
+        // POST-4D: played in the app now; the same single renewal, then unavailable.
+        expect(find.text('This video is unavailable.'), findsOneWidget);
       },
     );
   });

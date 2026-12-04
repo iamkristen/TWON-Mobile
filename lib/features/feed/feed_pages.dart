@@ -1,6 +1,9 @@
 import '../../core/post_media.dart';
+import '../../core/post_video.dart';
+import '../../shared/post_video.dart';
 import 'dart:async';
 import 'dart:io';
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:file_picker/file_picker.dart';
 import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
@@ -1007,6 +1010,18 @@ class PostEditorState extends State<PostEditor> {
   double? uploadProgress;
   /// Photo being uploaded (1-based) and the batch size, for the progress label.
   int uploadIndex = 0, uploadTotal = 0;
+  /// POST-4D: a video upload in progress can be canceled; a failed one retried.
+  bool uploadingVideo = false;
+  CancelToken? uploadCancel;
+  String? failedVideo;
+  /// Tests only: how a video is chosen (camera or library).
+  @visibleForTesting
+  static Future<String?> Function(ImageSource source) pickVideo = (source) async =>
+      (await ImagePicker().pickVideo(source: source, maxDuration: postVideoMaxDuration))?.path;
+  @visibleForTesting
+  static Future<Duration?> Function(String path) videoDuration = localVideoDuration;
+  @visibleForTesting
+  static Future<int> Function(String path) videoSize = (path) => File(path).length();
   bool composerFocused = false;
   final bodyFocus = FocusNode();
   late final MentionCubit mentions;
@@ -1125,6 +1140,117 @@ class PostEditorState extends State<PostEditor> {
       if (mounted) {
         setState(() {
           uploading = false;
+          uploadProgress = null;
+        });
+      }
+    }
+  }
+
+  bool get hasVideo => photos.any(isVideoMedia);
+
+  /// POST-4D: record or choose one video, check it, and upload it privately
+  /// (D-P4D-1: for every audience, public posts included).
+  Future<void> addVideo() async {
+    if (uploading || saving) return;
+    FocusScope.of(context).unfocus();
+    if (hasVideo || photos.length >= postMaxMedia) {
+      setState(() => error = hasVideo
+          ? 'A post can have one video.'
+          : 'A post can have up to $postMaxMedia photos or videos.');
+      return;
+    }
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (s) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.videocam_outlined),
+              title: const Text('Record a video'),
+              subtitle: const Text('Up to 3 minutes'),
+              onTap: () => Navigator.pop(s, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.video_library_outlined),
+              title: const Text('Choose a video'),
+              subtitle: const Text('MP4, MOV or WebM, up to 50 MB'),
+              onTap: () => Navigator.pop(s, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || source == null) return;
+    String? path;
+    try {
+      path = await PostEditorState.pickVideo(source);
+    } catch (e) {
+      if (mounted) setState(() => error = 'Could not open the camera or library.');
+      return;
+    }
+    if (!mounted || path == null) return;
+    await uploadVideo(path);
+  }
+
+  Future<void> uploadVideo(String path) async {
+    if (uploading || saving) return;
+    setState(() {
+      error = null;
+      failedVideo = null;
+    });
+    int bytes;
+    try {
+      bytes = await PostEditorState.videoSize(path);
+    } catch (_) {
+      bytes = 0;
+    }
+    final duration = await PostEditorState.videoDuration(path);
+    final problem = postVideoProblem(path: path, bytes: bytes, duration: duration);
+    if (!mounted) return;
+    if (problem != null) {
+      setState(() => error = problem);
+      return;
+    }
+    final cancel = CancelToken();
+    setState(() {
+      uploading = true;
+      uploadingVideo = true;
+      uploadCancel = cancel;
+      uploadIndex = 1;
+      uploadTotal = 1;
+      uploadProgress = null;
+    });
+    try {
+      final result = await repository(context).upload(
+        path,
+        // D-P4D-1: every post video is uploaded privately, whatever the audience
+        // (public posts play it by link too); no public copy is ever made.
+        endpoint: postVideoUploadEndpoint,
+        cancel: cancel,
+        progress: (sent, total) {
+          if (mounted) setState(() => uploadProgress = total > 0 ? sent / total : null);
+        },
+      );
+      if (!mounted) return;
+      final url = result['url'] as String;
+      photoPaths[url] = path;
+      setState(() => photos.add(url));
+    } catch (e) {
+      if (!mounted) return;
+      final canceled = cancel.isCancelled || (e is AppFailure && e.code == 'CANCELED');
+      setState(() {
+        error = canceled ? null : e.toString();
+        failedVideo = canceled ? null : path;
+      });
+      if (canceled) notice(context, 'Video upload canceled.');
+    } finally {
+      if (mounted) {
+        setState(() {
+          uploading = false;
+          uploadingVideo = false;
+          uploadCancel = null;
           uploadProgress = null;
         });
       }
@@ -1637,6 +1763,7 @@ class PostEditorState extends State<PostEditor> {
                           if (composerPhotos.isNotEmpty)
                             ComposerPhotoStrip(
                               urls: composerPhotos,
+                              localFiles: widget.id == null ? photoPaths : const {},
                               busy: uploading || saving,
                               onRemove: widget.id == null
                                   ? (index) =>
@@ -1659,7 +1786,9 @@ class PostEditorState extends State<PostEditor> {
                                   Semantics(
                                     liveRegion: true,
                                     child: Text(
-                                      uploadTotal > 1
+                                      uploadingVideo
+                                          ? 'Uploading your video…'
+                                          : uploadTotal > 1
                                           ? 'Uploading photo $uploadIndex of $uploadTotal…'
                                           : 'Uploading your photo…',
                                       style: TextStyle(
@@ -1667,7 +1796,23 @@ class PostEditorState extends State<PostEditor> {
                                       ),
                                     ),
                                   ),
+                                  if (uploadCancel != null)
+                                    TextButton(
+                                      key: const ValueKey('cancel-video-upload'),
+                                      onPressed: () => uploadCancel?.cancel(),
+                                      child: const Text('Cancel upload'),
+                                    ),
                                 ],
+                              ),
+                            ),
+                          if (failedVideo != null && !uploading)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                              child: OutlinedButton.icon(
+                                key: const ValueKey('retry-video-upload'),
+                                onPressed: saving ? null : () => uploadVideo(failedVideo!),
+                                icon: const Icon(Icons.refresh_rounded),
+                                label: const Text('Try the video upload again'),
                               ),
                             ),
                           if (widget.id != null && composerPhotos.isNotEmpty)
@@ -1707,6 +1852,29 @@ class PostEditorState extends State<PostEditor> {
                             ),
                             trailing: const Icon(Icons.add_rounded),
                             onTap: uploading || saving ? null : addPhotos,
+                          ),
+                        if (widget.id == null)
+                          Divider(
+                            height: 1,
+                            indent: 16,
+                            endIndent: 16,
+                            color: scheme.outlineVariant.withValues(alpha: .45),
+                          ),
+                        if (widget.id == null)
+                          ListTile(
+                            key: const ValueKey('composer-add-video'),
+                            leading: const Icon(
+                              Icons.videocam_outlined,
+                              color: TwonPalette.moonBlue,
+                            ),
+                            title: const Text('Add a video'),
+                            subtitle: Text(
+                              hasVideo
+                                  ? 'Video added'
+                                  : 'Record or choose one, up to 3 minutes',
+                            ),
+                            trailing: const Icon(Icons.add_rounded),
+                            onTap: uploading || saving || hasVideo ? null : addVideo,
                           ),
                         if (widget.id == null)
                           Divider(
