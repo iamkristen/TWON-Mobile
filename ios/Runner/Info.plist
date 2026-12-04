@@ -77,9 +77,9 @@
 			</array>
 		</dict>
 	</array>
-	<key>NSCameraUsageDescription</key><string>Take photos for posts, your profile and identity verification.</string>
-<key>NSPhotoLibraryUsageDescription</key><string>Choose photos to share with your pack.</string>
-<key>NSMicrophoneUsageDescription</key><string>Record voice messages for your conversations.</string>
+	<key>NSCameraUsageDescription</key><string>Take photos and record videos for posts, your profile and identity verification.</string>
+<key>NSPhotoLibraryUsageDescription</key><string>Choose photos and videos to share with your pack.</string>
+<key>NSMicrophoneUsageDescription</key><string>Record voice messages and the sound of videos you post.</string>
 <key>NSLocalNetworkUsageDescription</key><string>Connect to the local TWON development server.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>

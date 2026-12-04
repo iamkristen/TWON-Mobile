@@ -31,6 +31,7 @@ abstract class AppRepository {
     String? fileName,
     void Function(int, int)? progress,
     String endpoint = 'media/upload',
+    CancelToken? cancel,
   });
 }
 

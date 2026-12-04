@@ -15,6 +15,8 @@ import '../core/responsive_media.dart';
 import '../core/theme.dart';
 import 'brand_motion.dart';
 import 'protected_image.dart';
+import 'post_video.dart';
+import '../core/post_video.dart';
 
 AppRepository repository(BuildContext context) => context.read<AppRepository>();
 String dateLabel(String value) {
@@ -79,6 +81,9 @@ class BrandImage extends StatelessWidget {
             color: Theme.of(context).colorScheme.surfaceContainer,
             child: const Icon(Icons.landscape_outlined, size: 40),
           )
+        // POST-4D: videos play inside the app (never in an external browser).
+        : isVideoMedia(url)
+        ? PostVideo(url, height: height, width: width)
         : isNonImageMedia(_src)
         ? _MediaLinkTile(url: _src, height: height, width: width)
         : _network(context, _sizedUrl(context)),
@@ -134,8 +139,9 @@ class BrandImage extends StatelessWidget {
   );
 }
 
-/// Task 14: video, audio and documents are not loaded inline; a labelled tile
-/// opens them on demand (nothing is downloaded while scrolling).
+/// Task 14: audio and documents are not loaded inline; a labelled tile opens
+/// them on demand (nothing is downloaded while scrolling). POST-4D: videos are
+/// played in the app by [PostVideo] and never reach this tile.
 class _MediaLinkTile extends StatelessWidget {
   const _MediaLinkTile({required this.url, required this.height, this.width});
   final String url;

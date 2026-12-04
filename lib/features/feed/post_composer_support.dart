@@ -7,6 +7,8 @@ import 'package:go_router/go_router.dart';
 import '../../core/api.dart';
 import '../../core/models.dart';
 import '../../shared/widgets.dart';
+import '../../shared/post_video.dart';
+import '../../core/post_video.dart';
 
 final socialTokens = RegExp(
   r'https?://[^\s]+|www\.[^\s]+|(?<![\p{L}\p{M}\p{N}_#])(?:@[A-Za-z0-9_]+|#[\p{L}\p{N}_][\p{L}\p{M}\p{N}_]*)',
@@ -222,8 +224,11 @@ class ComposerPhotoStrip extends StatelessWidget {
     required this.urls,
     this.onRemove,
     this.busy = false,
+    this.localFiles = const {},
   });
   final List<String> urls;
+  /// POST-4D: the device file behind each new upload (a video previews from it).
+  final Map<String, String> localFiles;
   final ValueChanged<int>? onRemove;
   final bool busy;
   @override
@@ -240,7 +245,7 @@ class ComposerPhotoStrip extends StatelessWidget {
         child: Stack(
           children: [
             Semantics(
-              label: 'Photo ${index + 1} of ${urls.length}',
+              label: '${isVideoMedia(urls[index]) ? 'Video' : 'Photo'} ${index + 1} of ${urls.length}',
               image: true,
               child: Container(
                 foregroundDecoration: BoxDecoration(
@@ -253,7 +258,9 @@ class ComposerPhotoStrip extends StatelessWidget {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(14),
-                  child: BrandImage(urls[index], width: 160, height: 120),
+                  child: isVideoMedia(urls[index]) && localFiles[urls[index]] != null
+                      ? PostVideo.file(localFiles[urls[index]]!, width: 160, height: 120)
+                      : BrandImage(urls[index], width: 160, height: 120),
                 ),
               ),
             ),
@@ -263,7 +270,7 @@ class ComposerPhotoStrip extends StatelessWidget {
                 top: 4,
                 child: IconButton.filled(
                   key: ValueKey('remove-composer-photo-$index'),
-                  tooltip: 'Remove photo ${index + 1}',
+                  tooltip: '${isVideoMedia(urls[index]) ? 'Remove video' : 'Remove photo'} ${index + 1}',
                   style: IconButton.styleFrom(
                     backgroundColor: Colors.black54,
                     foregroundColor: Colors.white,
