@@ -19,6 +19,7 @@ import 'package:twon_mobile/features/auth/auth_cubit.dart';
 import 'package:twon_mobile/features/feed/feed_pages.dart';
 import 'package:twon_mobile/shared/protected_image.dart';
 import 'package:twon_mobile/shared/widgets.dart';
+import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 import 'package:twon_mobile/shared/post_video.dart';
@@ -109,18 +110,71 @@ class FakeVideoPlatform extends VideoPlayerPlatform {
 }
 
 /// The post read used to renew a link: the server's answer per call.
+///
+/// Renewal attempts are counted against an explicit budget: past it the read is
+/// refused at once and [overBudget] is set, so a renewal loop ends promptly and
+/// deterministically (the test fails on the count, never on a runner timeout).
 class _Repo implements AppRepository {
   _Repo(this.answer);
   final Future<dynamic> Function(String path) answer;
+  static const budget = 3;
   final reads = <String>[];
+  bool overBudget = false;
   @override
   Future<dynamic> request(String path, {String method = 'GET', Object? body, Json? query, bool authenticated = true, CancelToken? cancel}) {
     reads.add(path);
+    if (reads.length > budget) {
+      overBudget = true;
+      return Future.error(StateError('renewal budget exceeded'));
+    }
     return answer(path);
   }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// The real refresher with every renewal counted against an explicit budget: past it
+/// the renewal is refused at once and [overBudget] is set, so a renewal loop ends
+/// promptly and the test fails on the count (never on a runner timeout).
+class _CountingRefresher extends ProtectedLinkRefresher {
+  _CountingRefresher(_Repo repo) : super((path) => repo.request(path), protectedMedia, reuseFor: Duration.zero);
+  static const budget = 3;
+  int renewals = 0;
+  bool overBudget = false;
+  @override
+  Future<String?> renew(ProtectedMediaSource source, PrivateLink link) async {
+    renewals++;
+    if (renewals > budget) {
+      overBudget = true;
+      return null;
+    }
+    return super.renew(source, link);
+  }
+}
+
+/// Records anything the app would open outside itself (browser, external player).
+class _Launcher extends UrlLauncherPlatform {
+  @override
+  get linkDelegate => null;
+  final launched = <String>[];
+  @override
+  Future<bool> launchUrl(String url, LaunchOptions options) async {
+    launched.add(url);
+    return true;
+  }
+}
+
+/// A refresher WITHOUT its own staff-link refusal: it would renew anything. Used to show
+/// the widget's own guard holds on its own.
+class _PermissiveRefresher extends ProtectedLinkRefresher {
+  _PermissiveRefresher() : super((_) async => {}, protectedMedia);
+  int asked = 0;
+  @override
+  Future<String?> renew(ProtectedMediaSource source, PrivateLink link) async {
+    asked++;
+    return link1ForTest;
+  }
 }
 
 /// The composer's repository: uploads and posts recorded; uploads can be held or fail.
@@ -349,14 +403,44 @@ void main() {
       await finish(tester);
     });
 
-    testWidgets('a renewal that brings back another expired link stops after one read (no loop)', (tester) async {
+    // V8: one renewal per refusal sequence (PostVideo.maxRenewals), counted explicitly.
+    testWidgets('renewal budget: an expired link renewed into another expired link is renewed once, then unavailable', (tester) async {
+      expect(PostVideo.maxRenewals, 1, reason: 'production limit unchanged');
       final repo = _Repo((_) async => {'_id': 'p1', 'media': [link(e: 2)]});
-      await show(tester, BrandImage(link(e: 1), height: 200), repo: repo);
+      final refresher = _CountingRefresher(repo);
+      await show(tester, PostVideo(link(e: 1), height: 200, refresher: refresher), repo: repo);
       await tester.tap(find.byKey(const ValueKey('post-video-start')));
       await settle(tester);
       await settle(tester);
+      expect(refresher.overBudget, isFalse, reason: 'renewal attempts exceeded the budget: a loop');
+      expect(refresher.renewals, 1, reason: 'exactly one renewal');
       expect(repo.reads, ['posts/p1']);
       expect(platform.players, isEmpty, reason: 'an expired link is never requested');
+      expect(find.text('This video is unavailable.'), findsOneWidget);
+      await finish(tester);
+    });
+
+    testWidgets('renewal budget: a link refused on every request (revoked) is renewed once per sequence, then stops; no public fallback', (tester) async {
+      platform.failInit = true;
+      var minted = 0;
+      final repo = _Repo((_) async => {'_id': 'p1', 'media': [link(e: 2100000000 + ++minted)]});
+      final refresher = _CountingRefresher(repo);
+      await show(tester, PostVideo(link(), height: 200, refresher: refresher), repo: repo);
+      await tester.tap(find.byKey(const ValueKey('post-video-start')));
+      await settle(tester);
+      await settle(tester);
+      expect(refresher.overBudget, isFalse, reason: 'renewal attempts exceeded the budget: a loop');
+      expect(refresher.renewals, 1, reason: 'exactly one renewal');
+      expect(platform.players, hasLength(2), reason: 'the first link, then the one renewed link');
+      expect(platform.sources.every((u) => u!.contains('/api/v1/post-media/open/')), isTrue, reason: 'never a public URL');
+      expect(find.text('This video is unavailable.'), findsOneWidget);
+      // A member's tap starts one new sequence (one more renewal), never a loop.
+      await tester.tap(find.text('Try again'));
+      await settle(tester);
+      await settle(tester);
+      expect(refresher.overBudget, isFalse);
+      expect(refresher.renewals, 2);
+      expect(platform.sources.every((u) => u!.contains('/api/v1/post-media/open/')), isTrue);
       expect(find.text('This video is unavailable.'), findsOneWidget);
       await finish(tester);
     });
@@ -420,6 +504,66 @@ void main() {
     });
   });
 
+  // V9: staff case links are renewed only through their case. Three independent guards
+  // (defence in depth): the player's own check, the refresher's refusal of a staff link,
+  // and the refresher's refusal of a staff link handed back by an ordinary post read.
+  group('staff case links (defence in depth)', () {
+    testWidgets('guard 1 alone: the player never asks for a staff link to be renewed, even with a refresher that would', (tester) async {
+      platform.failInit = true;
+      final refresher = _PermissiveRefresher();
+      await show(tester, PostVideo(staffLink(e: 1), height: 200, refresher: refresher));
+      await tester.tap(find.byKey(const ValueKey('post-video-start')));
+      await settle(tester);
+      expect(refresher.asked, 0);
+      expect(platform.players, isEmpty, reason: 'an expired staff link is not requested either');
+      expect(find.text('This video is unavailable.'), findsOneWidget);
+      await finish(tester);
+    });
+
+    test('guard 2 alone: the refresher refuses to renew a staff link through an ordinary post read', () async {
+      final reads = <String>[];
+      final refresher = ProtectedLinkRefresher((path) async {
+        reads.add(path);
+        return {'_id': 'p1', 'media': [link1ForTest]};
+      }, protectedMedia);
+      expect(await refresher.renew(const ProtectedMediaSource.post('p1'), readPrivateLink(staffLink())!), isNull);
+      expect(reads, isEmpty, reason: 'no ordinary post route is read for a staff link');
+    });
+
+    test('guard 3 alone: a staff link handed back by an ordinary post read is never accepted', () async {
+      final refresher = ProtectedLinkRefresher((path) async => {'_id': 'p1', 'media': [staffLink(e: 2100000000)]}, protectedMedia);
+      expect(await refresher.renew(const ProtectedMediaSource.post('p1'), readPrivateLink(link())!), isNull);
+    });
+
+    testWidgets('a staff link is never logged, stored or opened outside the app', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final launcher = _Launcher();
+      final saved = UrlLauncherPlatform.instance;
+      UrlLauncherPlatform.instance = launcher;
+      final logged = <String>[];
+      final print = debugPrint;
+      debugPrint = (String? m, {int? wrapWidth}) => logged.add(m ?? '');
+      try {
+        await show(tester, BrandImage(staffLink(), height: 200));
+        await tester.tap(find.byKey(const ValueKey('post-video-start')));
+        await settle(tester);
+        expect(platform.sources, [postMediaUrlForTest(staffLink())], reason: 'played in the app');
+        platform.last.events.addError(PlatformException(code: 'VideoError', message: 'HTTP 404'));
+        await settle(tester);
+        await tester.tap(find.text('Try again'));
+        await settle(tester);
+        expect(launcher.launched, isEmpty, reason: 'never opened in a browser or external player');
+        expect(logged.where((m) => m.contains('/post-media/open/')), isEmpty);
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getKeys().map(prefs.get).where((v) => '$v'.contains('/post-media/')), isEmpty);
+        await finish(tester);
+      } finally {
+        debugPrint = print;
+        UrlLauncherPlatform.instance = saved;
+      }
+    });
+  });
+
   group('composer', () {
     late Directory dir;
     late File clip, avi, big;
@@ -437,7 +581,7 @@ void main() {
 
     late _Api api;
     late List<ImageSource> asked;
-    Future<void> open(WidgetTester tester, {String path = '', Duration? duration = const Duration(seconds: 30)}) async {
+    Future<void> open(WidgetTester tester, {String path = '', Duration? duration = const Duration(seconds: 30), String? clanId}) async {
       SharedPreferences.setMockInitialValues({});
       api = _Api();
       asked = [];
@@ -453,7 +597,7 @@ void main() {
           value: api,
           child: BlocProvider<AuthCubit>(
             create: (_) => AuthCubit(api),
-            child: const MaterialApp(home: Scaffold(body: PostEditor())),
+            child: MaterialApp(home: Scaffold(body: PostEditor(clanId: clanId))),
           ),
         ),
       );
@@ -471,6 +615,14 @@ void main() {
     Future<void> incognito(WidgetTester tester) async {
       await tester.ensureVisible(find.text('Public Identity'));
       await tester.tap(find.text('Public Identity'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> audience(WidgetTester tester, String value) async {
+      await tester.ensureVisible(find.byIcon(Icons.public_rounded).first);
+      await tester.tap(find.byIcon(Icons.public_rounded).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(postVisibilityLabel(value)).last);
       await tester.pumpAndSettle();
     }
 
@@ -504,11 +656,11 @@ void main() {
       await finish(tester);
     });
 
-    testWidgets('a signed public post uploads its video as before; one video per post', (tester) async {
+    testWidgets('D-P4D-1: a public post\'s video is uploaded privately too and posted by reference; one video per post', (tester) async {
       await open(tester);
       await addVideo(tester);
       expect(asked, [ImageSource.gallery]);
-      expect(api.uploads.single.endpoint, 'media/upload');
+      expect(api.uploads.single.endpoint, 'media/upload?purpose=post', reason: 'never a public object, even for a public post');
       final tile = tester.widget<ListTile>(find.byKey(const ValueKey('composer-add-video')));
       expect(tile.onTap, isNull, reason: 'a second video cannot be added');
       // Not awaited: were a second video allowed, the picker sheet would wait for a choice.
@@ -521,17 +673,39 @@ void main() {
       await finish(tester);
     });
 
-    testWidgets('a public upload is never posted once the post becomes anonymous: it is uploaded again privately', (tester) async {
+    testWidgets('D-P4D-1: a signed public post is posted with the private reference; no public copy exists to leak', (tester) async {
       await open(tester);
       await addVideo(tester);
-      expect(api.uploads.single.endpoint, 'media/upload');
-      await incognito(tester);
       final sent = await publish(tester);
-      expect(api.uploads.map((u) => u.endpoint), ['media/upload', 'media/upload?purpose=post']);
-      expect(api.uploads.last.path, clip.path);
+      expect(sent['visibility'], 'public');
+      expect(sent['isAnonymous'], isFalse);
       expect(sent['media'], [ref]);
+      expect(api.uploads.map((u) => u.endpoint), ['media/upload?purpose=post']);
+      expect(jsonEncode(sent), isNot(contains('https://')));
       await finish(tester);
     });
+
+    for (final change in ['anonymous', 'private', 'clan']) {
+      testWidgets('D-P4D-1: public → $change after the video was added: the same private upload is posted; nothing uploaded again, nothing public', (tester) async {
+        await open(tester, clanId: change == 'clan' ? 'cccccccccccccccccccccccc' : null);
+        await addVideo(tester);
+        if (change == 'anonymous') {
+          await incognito(tester);
+        } else {
+          await audience(tester, change);
+        }
+        final sent = await publish(tester);
+        expect(api.uploads.map((u) => u.endpoint), ['media/upload?purpose=post'], reason: 'one private upload only');
+        expect(sent['media'], [ref]);
+        if (change == 'anonymous') {
+          expect(sent['isAnonymous'], isTrue);
+          expect(jsonEncode(sent), isNot(contains(userA)));
+        } else {
+          expect(sent['visibility'], change);
+        }
+        await finish(tester);
+      });
+    }
 
     testWidgets('a video that is too long, too large or in another format is refused before upload', (tester) async {
       await open(tester, duration: const Duration(minutes: 4));
@@ -579,3 +753,10 @@ void main() {
 
 /// The URL the player is given: the API origin plus the link (as `postMediaUrl` builds it).
 String postMediaUrlForTest(String link) => Uri.parse(postMediaUrl(link)).toString();
+
+/// An ordinary member's fresh link (what a permissive renewal would hand back).
+final link1ForTest = link(e: 2100000000);
+
+String staffLink({int e = 2000000000}) =>
+    '/api/v1/post-media/open/${base64Url.encode(utf8.encode(jsonEncode({'r': ref, 'u': userA, 'v': 0, 's': 's1', 'e': e, 'g': 'case:c1'}))).replaceAll('=', '')}.c2ln/m.mp4';
+

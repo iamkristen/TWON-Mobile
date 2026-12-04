@@ -13,6 +13,10 @@ const postVideoMaxDuration = Duration(seconds: 180);
 /// `video/quicktime`, `video/webm`).
 const postVideoExtensions = {'mp4', 'mov', 'webm'};
 
+/// D-P4D-1 (owner decision): post videos are stored privately for every audience,
+/// public posts included; a public post's video plays by link (signed-out viewers too).
+const postVideoUploadEndpoint = 'media/upload?purpose=post';
+
 /// One video per post; it counts towards the post's five media items.
 const postMaxMedia = 5;
 const postMaxVideos = 1;

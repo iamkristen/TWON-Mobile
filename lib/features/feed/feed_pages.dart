@@ -1148,8 +1148,8 @@ class PostEditorState extends State<PostEditor> {
 
   bool get hasVideo => photos.any(isVideoMedia);
 
-  /// POST-4D: record or choose one video, check it, and upload it (privately
-  /// for clan-only, private and anonymous posts, as photos are).
+  /// POST-4D: record or choose one video, check it, and upload it privately
+  /// (D-P4D-1: for every audience, public posts included).
   Future<void> addVideo() async {
     if (uploading || saving) return;
     FocusScope.of(context).unfocus();
@@ -1225,7 +1225,9 @@ class PostEditorState extends State<PostEditor> {
     try {
       final result = await repository(context).upload(
         path,
-        endpoint: postUploadEndpoint(visibility, anonymous: anonymous),
+        // D-P4D-1: every post video is uploaded privately, whatever the audience
+        // (public posts play it by link too); no public copy is ever made.
+        endpoint: postVideoUploadEndpoint,
         cancel: cancel,
         progress: (sent, total) {
           if (mounted) setState(() => uploadProgress = total > 0 ? sent / total : null);
