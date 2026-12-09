@@ -16,6 +16,7 @@ import 'features/auth/auth_cubit.dart';
 import 'features/auth/auth_pages.dart';
 import 'features/feed/feed_pages.dart';
 import 'features/feed/post_engagement_cubit.dart';
+import 'features/feed/saved_posts_page.dart';
 import 'features/clans/clan_pages.dart';
 import 'features/gatherings/gathering_pages.dart';
 import 'features/chat/chat_pages.dart';
@@ -329,6 +330,8 @@ GoRouter _router(AuthCubit auth, Listenable refresh) {
           ),
           GoRoute(path: '/orders', builder: (_, _) => const OrdersPage()),
           GoRoute(path: '/points', builder: (_, _) => const PointsPage()),
+          // POST-4E: the member's saved posts.
+          GoRoute(path: '/saved', builder: (_, _) => const SavedPostsPage()),
           GoRoute(path: '/lookbook', builder: (_, _) => const LookbookPage()),
           GoRoute(
             path: '/lookbook/new',

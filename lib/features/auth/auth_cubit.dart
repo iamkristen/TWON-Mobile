@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../chat/chat_outbox.dart';
+import '../feed/post_drafts.dart';
 import '../../core/api.dart';
 import '../../core/models.dart';
 
@@ -44,6 +45,8 @@ class AuthCubit extends Cubit<AuthState> {
       );
       final account = entityId(api.session!['user']);
       if (account.isNotEmpty) await ChatOutbox.shared.keepOnly(account);
+      // POST-4E: another account's post drafts are not kept on this device.
+      if (account.isNotEmpty) await PostDrafts.shared.keepOnly(account);
       await refreshProfile();
     } catch (error) {
       emit(AuthState(status: AuthStatus.signedOut, error: error.toString()));
@@ -141,6 +144,7 @@ class AuthCubit extends Cubit<AuthState> {
     );
     // CHAT-5: another account's waiting messages are not kept on this device.
     await ChatOutbox.shared.keepOnly(entityId(result['user']));
+    await PostDrafts.shared.keepOnly(entityId(result['user']));
     await refreshProfile();
   }
 
@@ -163,6 +167,8 @@ class AuthCubit extends Cubit<AuthState> {
     await api.clearSession();
     // CHAT-5: nothing typed by this account stays queued on the device.
     await ChatOutbox.shared.clear();
+    // POST-4E: no post draft stays on the device after signing out.
+    await PostDrafts.shared.clear();
     emit(const AuthState(status: AuthStatus.signedOut));
   }
 

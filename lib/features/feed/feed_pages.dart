@@ -27,6 +27,7 @@ import 'post_composer_support.dart';
 import 'post_limits.dart';
 import 'post_moderation.dart';
 import 'post_engagement_cubit.dart';
+import 'post_drafts.dart';
 import 'post_type_badge.dart';
 import 'comment_gif_picker.dart';
 import 'feed_shimmer.dart';
@@ -43,23 +44,41 @@ IconData postTypeIcon(String value) => switch (value) {
   _ => Icons.chat_bubble_outline_rounded,
 };
 
-class FeedPage extends StatelessWidget {
+class FeedPage extends StatefulWidget {
   const FeedPage({super.key, this.clanId});
   final String? clanId;
   @override
+  State<FeedPage> createState() => _FeedPageState();
+}
+
+class _FeedPageState extends State<FeedPage> {
+  /// POST-4E (D-P11 a): everyone's posts or posts by members you follow; both newest first.
+  bool following = false;
+  @override
   Widget build(BuildContext c) => BlocProvider(
+    key: ValueKey(following),
     create: (d) => CollectionCubit(
       repository(d),
-      'posts',
-      query: {if (clanId != null) 'clanId': clanId},
-    )..load(cached: true),
-    child: FeedTimeline(clanId: clanId),
+      // The server decides what the following feed may show (never filtered here).
+      following ? 'posts/following' : 'posts',
+      query: {if (widget.clanId != null) 'clanId': widget.clanId},
+    )..load(cached: !following),
+    child: FeedTimeline(
+      clanId: widget.clanId,
+      following: following,
+      onFollowing: widget.clanId == null
+          ? (v) => setState(() => following = v)
+          : null,
+    ),
   );
 }
 
 class FeedTimeline extends StatefulWidget {
-  const FeedTimeline({super.key, this.clanId});
+  const FeedTimeline({super.key, this.clanId, this.following = false, this.onFollowing});
   final String? clanId;
+  /// POST-4E: the home feed's Everyone / Following choice (null: no choice, e.g. a clan feed).
+  final bool following;
+  final ValueChanged<bool>? onFollowing;
   @override
   State<FeedTimeline> createState() => _FeedTimelineState();
 }
@@ -112,7 +131,7 @@ class _FeedTimelineState extends State<FeedTimeline> {
       return RefreshIndicator(
         onRefresh: () => cubit.load(),
         child: CustomScrollView(
-          key: PageStorageKey('feed:${widget.clanId ?? 'home'}'),
+          key: PageStorageKey('feed:${widget.clanId ?? (widget.following ? 'following' : 'home')}'),
           controller: scroll,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
@@ -127,6 +146,19 @@ class _FeedTimelineState extends State<FeedTimeline> {
                       onPhotos: () => compose(photos: true),
                     ),
                     const SizedBox(height: 12),
+                    if (widget.onFollowing != null) ...[
+                      SegmentedButton<bool>(
+                        key: const Key('feed-view'),
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(value: false, label: Text('Everyone')),
+                          ButtonSegment(value: true, label: Text('Following')),
+                        ],
+                        selected: {widget.following},
+                        onSelectionChanged: (v) => widget.onFollowing!(v.first),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     if (s.loading && s.items.isNotEmpty)
                       const LinearProgressIndicator(),
                   ],
@@ -144,6 +176,15 @@ class _FeedTimelineState extends State<FeedTimeline> {
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: ErrorPanel(s.error!, retry: () => cubit.load()),
+              )
+            else if (s.items.isEmpty && widget.following)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: BrandEmptyState(
+                  asset: 'empty-feed',
+                  title: 'Nothing from your pack yet.',
+                  message: 'Follow members to see their latest posts here, newest first.',
+                ),
               )
             else if (s.items.isEmpty)
               SliverFillRemaining(
@@ -393,6 +434,18 @@ class _PostCardState extends State<PostCard> {
       await context.read<PostEngagementCubit>().toggleLike(
         post, context.read<AuthCubit>().userId, onlyLike: onlyLike,
       );
+      if (!mounted) return;
+      widget.onChanged?.call(post);
+      HapticFeedback.selectionClick();
+    } catch (error) {
+      if (mounted) notice(context, error.toString());
+    }
+  }
+
+  /// POST-4E: saved posts are the member's own (nobody else learns of them).
+  Future<void> bookmark() async {
+    try {
+      await context.read<PostEngagementCubit>().toggleBookmark(post);
       if (!mounted) return;
       widget.onChanged?.call(post);
       HapticFeedback.selectionClick();
@@ -752,6 +805,21 @@ class _PostCardState extends State<PostCard> {
                     onTap: share,
                   ),
                 ),
+                if (c.read<AuthCubit>().userId.isNotEmpty)
+                  Expanded(
+                    child: SocialAction(
+                      label: post.flag('bookmarked') ? 'Saved' : 'Save',
+                      semanticLabel: post.flag('bookmarked')
+                          ? 'Remove from saved posts'
+                          : 'Save post',
+                      icon: post.flag('bookmarked')
+                          ? Icons.bookmark_rounded
+                          : Icons.bookmark_border_rounded,
+                      selected: post.flag('bookmarked'),
+                      busy: c.read<PostEngagementCubit>().state.busy.contains('bookmark:${post.id}'),
+                      onTap: bookmark,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -1023,6 +1091,10 @@ class PostEditorState extends State<PostEditor> {
   @visibleForTesting
   static Future<int> Function(String path) videoSize = (path) => File(path).length();
   bool composerFocused = false;
+  /// POST-4E (D-P18 a): drafts of new posts, on this device for this account only.
+  String? draftId;
+  List<PostDraft> drafts = const [];
+  String get _account => context.read<AuthCubit>().userId;
   final bodyFocus = FocusNode();
   late final MentionCubit mentions;
   bool get changed =>
@@ -1039,6 +1111,109 @@ class PostEditorState extends State<PostEditor> {
     if (widget.startPhotos) {
       WidgetsBinding.instance.addPostFrameCallback((_) => addPhotos());
     }
+    if (widget.id == null) _loadDrafts();
+  }
+
+  Future<void> _loadDrafts() async {
+    final list = await PostDrafts.shared.list(_account, clanId: widget.clanId);
+    if (mounted) setState(() => drafts = list);
+  }
+
+  /// Keeps the text and choices on this device (never photos or video; nothing is
+  /// uploaded or published), then leaves the editor.
+  Future<void> saveDraft() async {
+    if (saving || uploading || body.text.trim().isEmpty) return;
+    final (result, _) = await PostDrafts.shared.save(
+      _account,
+      id: draftId,
+      body: body.text,
+      type: type,
+      visibility: visibility,
+      anonymous: anonymous,
+      clanId: widget.clanId,
+    );
+    if (!mounted) return;
+    if (result != DraftSave.saved) {
+      setState(() => error = switch (result) {
+        DraftSave.full => 'You have the most drafts you can keep. Delete one to save this.',
+        DraftSave.empty => 'Write something to save a draft.',
+        _ => 'This device couldn’t save your draft.',
+      });
+      return;
+    }
+    notice(context, photos.isEmpty ? 'Draft saved on this device.' : 'Draft saved on this device, without photos.');
+    FocusScope.of(context).unfocus();
+    setState(() => allowExit = true);
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) context.pop();
+  }
+
+  /// The drafts of this composer; continue one, or delete one explicitly.
+  Future<void> openDrafts() async {
+    if (saving || uploading) return;
+    FocusScope.of(context).unfocus();
+    final chosen = await showModalBottomSheet<PostDraft>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheet, update) => ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
+          children: [
+            const ListTile(
+              title: Text('Your drafts'),
+              subtitle: Text('Saved on this device only. Photos and videos aren’t kept in drafts.'),
+            ),
+            for (final d in drafts)
+              ListTile(
+                key: ValueKey('draft-${d.id}'),
+                title: Text(d.body.trim(), maxLines: 2, overflow: TextOverflow.ellipsis),
+                subtitle: Text([
+                  relativePostTime(d.updatedAt.toIso8601String()),
+                  if (d.anonymous) 'Anonymous',
+                  if (d.visibility != 'public') postVisibilityLabel(d.visibility),
+                ].join(' · ')),
+                onTap: () => Navigator.pop(sheet, d),
+                trailing: IconButton(
+                  tooltip: 'Delete draft',
+                  icon: const Icon(Icons.delete_outline_rounded),
+                  onPressed: () async {
+                    if (!await PostDrafts.shared.delete(_account, d.id)) {
+                      if (mounted) notice(context, 'This device couldn’t delete the draft. Try again.');
+                      return;
+                    }
+                    await _loadDrafts();
+                    if (d.id == draftId) draftId = null;
+                    if (!sheet.mounted) return;
+                    if (drafts.isEmpty) {
+                      Navigator.pop(sheet);
+                    } else {
+                      update(() {});
+                    }
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    if (chosen.id != draftId && changed &&
+        !await confirm(context, 'Replace what you wrote?', 'Your current post will be replaced by the draft.')) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      body.text = chosen.body;
+      type = chosen.type;
+      visibility = chosen.visibility == 'clan' && !clanAudienceAvailable ? 'public' : chosen.visibility;
+      anonymous = chosen.anonymous;
+      photos.clear();
+      photoPaths.clear();
+      draftId = chosen.id;
+      error = null;
+    });
   }
 
   void _changed() {
@@ -1332,6 +1507,8 @@ class PostEditorState extends State<PostEditor> {
         },
       );
       requestId.clear();
+      // POST-4E: a published draft is done (removed only after the server confirmed the post).
+      if (widget.id == null && draftId != null) await PostDrafts.shared.delete(_account, draftId!);
       if (!mounted) return;
       FocusScope.of(context).unfocus();
       setState(() => allowExit = true);
@@ -1463,6 +1640,16 @@ class PostEditorState extends State<PostEditor> {
                     style: Theme.of(c).textTheme.titleLarge,
                   ),
                 ),
+                if (widget.id == null && drafts.isNotEmpty)
+                  IconButton(
+                    key: const Key('post-drafts'),
+                    tooltip: 'Drafts (${drafts.length})',
+                    onPressed: saving || uploading ? null : openDrafts,
+                    icon: Badge(
+                      label: Text('${drafts.length}'),
+                      child: const Icon(Icons.drafts_outlined),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -1916,8 +2103,11 @@ class PostEditorState extends State<PostEditor> {
             top: false,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-              child: SizedBox(
-                width: double.infinity,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
                 child: FilledButton(
                   onPressed: saving || uploading || body.text.trim().isEmpty
                       ? null
@@ -1949,6 +2139,14 @@ class PostEditorState extends State<PostEditor> {
                     ],
                   ),
                 ),
+              ),
+                  if (widget.id == null && _account.isNotEmpty)
+                    TextButton(
+                      key: const Key('save-draft'),
+                      onPressed: saving || uploading || body.text.trim().isEmpty ? null : saveDraft,
+                      child: Text(draftId == null ? 'Save as draft' : 'Update draft'),
+                    ),
+                ],
               ),
             ),
           ),

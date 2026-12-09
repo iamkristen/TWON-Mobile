@@ -175,6 +175,12 @@ class ProfilePage extends StatelessWidget {
                   icon: const Icon(Icons.settings_outlined),
                   label: const Text('Settings'),
                 ),
+                // POST-4E: saved posts (private to the member).
+                TextButton.icon(
+                  onPressed: () => c.push('/saved'),
+                  icon: const Icon(Icons.bookmark_border_rounded),
+                  label: const Text('Saved'),
+                ),
               ],
             )
           else

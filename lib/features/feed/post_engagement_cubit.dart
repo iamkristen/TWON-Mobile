@@ -63,6 +63,8 @@ class PostEngagementCubit extends Cubit<PostEngagementState> {
         'shareCount',
         'likePreview',
         'updatedAt',
+        // POST-4E: the viewer's own saved state (from the server).
+        'bookmarked',
       ])
         if (post.data.containsKey(key)) key: post.data[key],
     });
@@ -138,6 +140,47 @@ class PostEngagementCubit extends Cubit<PostEngagementState> {
           PostEngagementState(
             posts: state.posts,
             busy: {...state.busy}..remove(post.id),
+          ),
+        );
+      }
+    }
+  }
+
+  /// POST-4E (D-P17 a): save or un-save a post for this account only. The card
+  /// changes at once and one request per post is sent at a time (further taps
+  /// wait). A refused request (4xx: the post is no longer visible, or the list
+  /// is full) restores the saved state; an uncertain one re-reads the post.
+  Future<void> toggleBookmark(Entity source) async {
+    final post = resolve(source);
+    final key = 'bookmark:${post.id}';
+    if (post.id.isEmpty || state.busy.contains(key)) return;
+    final saved = post.flag('bookmarked');
+    final session = _session;
+    emit(PostEngagementState(posts: state.posts, busy: {...state.busy, key}));
+    _setEngagement(post.id, {'bookmarked': !saved});
+    try {
+      await api.request(
+        'posts/${post.id}/bookmark',
+        method: saved ? 'DELETE' : 'PUT',
+      );
+    } on AppFailure catch (error) {
+      if (isClosed || session != _session) rethrow;
+      if (isDefinitiveFailure(error)) {
+        _setEngagement(post.id, {'bookmarked': saved});
+      } else {
+        try {
+          await refresh(post.id);
+        } catch (_) {
+          _setEngagement(post.id, {'bookmarked': saved});
+        }
+      }
+      rethrow;
+    } finally {
+      if (!isClosed && session == _session) {
+        emit(
+          PostEngagementState(
+            posts: state.posts,
+            busy: {...state.busy}..remove(key),
           ),
         );
       }
