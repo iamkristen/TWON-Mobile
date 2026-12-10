@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/api.dart';
 import '../../core/models.dart';
+import '../../core/theme.dart';
 import '../../shared/widgets.dart';
 import 'chat_bloc.dart';
 import 'chat_outbox.dart';
@@ -83,6 +84,9 @@ class PendingMessages extends StatelessWidget {
                         ),
                       if (item.state != OutboxState.sending)
                         TextButton(
+                          style: TwonButtonStyles.dangerText(
+                            Theme.of(c).colorScheme,
+                          ),
                           onPressed: () =>
                               bloc.discardPending(item.clientMessageId),
                           child: const Text('Delete'),

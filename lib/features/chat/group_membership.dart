@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/api.dart';
 import '../../core/collection_cubit.dart';
 import '../../core/models.dart';
+import '../../core/theme.dart';
 import '../../core/realtime.dart';
 import '../../shared/widgets.dart';
 import '../auth/auth_cubit.dart';
@@ -427,6 +428,9 @@ class _GroupMembersSheetState extends State<GroupMembersSheet> {
                       subtitle: const Text('Invited'),
                       trailing: iAmAdmin
                           ? TextButton(
+                              style: TwonButtonStyles.dangerText(
+                                Theme.of(c).colorScheme,
+                              ),
                               onPressed: busy
                                   ? null
                                   : () => run(
@@ -459,6 +463,7 @@ class _GroupMembersSheetState extends State<GroupMembersSheet> {
               ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
+              style: TwonButtonStyles.dangerOutline(Theme.of(c).colorScheme),
               onPressed: busy
                   ? null
                   : () async {

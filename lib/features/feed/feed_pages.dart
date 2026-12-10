@@ -1447,6 +1447,7 @@ class PostEditorState extends State<PostEditor> {
             child: const Text('Keep writing'),
           ),
           TextButton(
+            style: TwonButtonStyles.dangerText(Theme.of(d).colorScheme),
             onPressed: () => Navigator.pop(d, true),
             child: const Text('Discard'),
           ),

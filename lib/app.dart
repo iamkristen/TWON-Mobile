@@ -486,8 +486,6 @@ class AppShell extends StatelessWidget {
       floatingActionButton: path == '/messages'
           ? FloatingActionButton(
               tooltip: 'New message',
-              backgroundColor: scheme.primary,
-              foregroundColor: scheme.onPrimary,
               onPressed: () => c.push('/messages/new'),
               child: const Icon(Icons.add_rounded),
             )

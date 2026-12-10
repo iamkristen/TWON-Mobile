@@ -163,6 +163,19 @@ abstract final class TwonButtonStyles {
     ),
   );
 
+  /// Quiet destructive action (delete, discard, withdraw, leave) as a text
+  /// button: the scheme's error ink, never the crimson primary ink, so it does
+  /// not read like a neutral or primary action. Pair with a verb label.
+  static ButtonStyle dangerText(ColorScheme scheme) =>
+      TextButton.styleFrom(foregroundColor: scheme.error);
+
+  /// Outlined destructive action, matching the WebApp `danger` Button role.
+  static ButtonStyle dangerOutline(ColorScheme scheme) =>
+      OutlinedButton.styleFrom(
+        foregroundColor: scheme.error,
+        side: BorderSide(color: scheme.error.withValues(alpha: .45)),
+      );
+
   /// Filled icon actions (create, send, basket): solid crimson with a white
   /// glyph in both themes. The dark scheme's primary is a light ink for text,
   /// which must not become a fill.
@@ -510,6 +523,9 @@ ThemeData twonTheme(Brightness brightness) {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         minimumSize: const Size(48, 48),
+        // Outlined is the secondary role: neutral ink, so it never matches the
+        // crimson primary or the error ink of a destructive action.
+        foregroundColor: scheme.onSurface,
         side: BorderSide(
           color: dark
               ? TwonPalette.moonBlue.withValues(alpha: .45)
