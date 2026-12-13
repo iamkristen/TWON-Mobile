@@ -413,7 +413,9 @@ class AppShell extends StatelessWidget {
   final Widget child;
   final StatefulNavigationShell? navigationShell;
   static const destinations = [
-    ('/feed', 'Home', Icons.home_outlined, Icons.home_rounded),
+    // UX-4 Batch C (S9): the shared primary labels, the same on the WebApp and
+    // in the drawer below. Routes are unchanged.
+    ('/feed', 'Den', Icons.home_outlined, Icons.home_rounded),
     ('/clans', 'Clans', Icons.groups_outlined, Icons.groups_rounded),
     (
       '/messages',
@@ -421,7 +423,7 @@ class AppShell extends StatelessWidget {
       Icons.chat_bubble_outline_rounded,
       Icons.chat_bubble_rounded,
     ),
-    ('/events', 'Events', Icons.event_outlined, Icons.event_rounded),
+    ('/events', 'Gatherings', Icons.event_outlined, Icons.event_rounded),
     ('/merch', 'Gear', Icons.shopping_bag_outlined, Icons.shopping_bag_rounded),
   ];
 
@@ -523,10 +525,7 @@ class SocialBottomBar extends StatelessWidget {
     final spring = curve;
 
     final count = AppShell.destinations.length;
-    // -1..1 across the track, so each tab centre maps to a slot.
-    final slotAlignment = (count - 1) == 0
-        ? 0.0
-        : (selectedIndex / (count - 1)) * 2 - 1;
+    final labelStyle = TextStyle(fontSize: 12, height: 1.1);
 
     return SafeArea(
       top: false,
@@ -556,106 +555,179 @@ class SocialBottomBar extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
           child: SizedBox(
             height: _trackHeight,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                // One pill that slides across the whole bar, instead of five
-                // independent backgrounds fading in place.
-                AnimatedAlign(
-                  duration: duration,
-                  curve: spring,
-                  alignment: Alignment(slotAlignment, 0),
-                  child: FractionallySizedBox(
-                    widthFactor: 1 / count,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: scheme.primary.withValues(alpha: .13),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: scheme.primary.withValues(alpha: .18),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Row(
-                  children: List.generate(count, (i) {
-                    final item = AppShell.destinations[i];
-                    final selected = i == selectedIndex;
-                    return Expanded(
-                      child: Semantics(
-                        label: '${item.$2} tab',
-                        button: true,
-                        selected: selected,
-                        child: Tooltip(
-                          message: item.$2,
-                          child: Material(
-                            color: Colors.transparent,
-                            child: InkWell(
-                              key: ValueKey('tab-${item.$1}'),
-                              borderRadius: BorderRadius.circular(20),
-                              onTap: () {
-                                // Re-tapping the live tab is a no-op rather
-                                // than a re-navigation. The haptic lives in
-                                // AppShell, which owns the branch switching.
-                                if (selected) return;
-                                onSelect(i);
-                              },
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  AnimatedScale(
-                                    scale: selected ? 1.1 : 1,
-                                    duration: duration,
-                                    curve: spring,
-                                    child: Icon(
-                                      selected ? item.$4 : item.$3,
-                                      size: 23,
-                                      color: selected
-                                          ? scheme.primary
-                                          : scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  // AnimatedDefaultTextStyle so the weight and
-                                  // colour cross-fade instead of snapping.
-                                  AnimatedDefaultTextStyle(
-                                    duration: duration,
-                                    curve: curve,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      height: 1.1,
-                                      fontWeight: selected
-                                          ? FontWeight.w800
-                                          : FontWeight.w500,
-                                      color: selected
-                                          ? scheme.primary
-                                          : scheme.onSurfaceVariant,
-                                    ),
-                                    child: Text(
-                                      item.$2,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
-                              ),
+            child: LayoutBuilder(
+              builder: (c, constraints) {
+                // UX-4 Batch C: each label keeps its full word. Tabs are equal while
+                // every label fits; otherwise a tab gets the width its label needs.
+                final textScaler = MediaQuery.textScalerOf(c);
+                final slots = slotWidths([
+                  for (final d in AppShell.destinations)
+                    labelSlotWidth(d.$2, labelStyle, textScaler),
+                ], constraints.maxWidth);
+                var pillLeft = 0.0;
+                for (var i = 0; i < selectedIndex; i++) {
+                  pillLeft += slots[i];
+                }
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // One pill that slides across the whole bar, instead of five
+                    // independent backgrounds fading in place.
+                    AnimatedPositioned(
+                      key: const ValueKey('nav-pill'),
+                      duration: duration,
+                      curve: spring,
+                      left: pillLeft,
+                      width: slots[selectedIndex],
+                      top: 0,
+                      bottom: 0,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: scheme.primary.withValues(alpha: .13),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: scheme.primary.withValues(alpha: .18),
                             ),
                           ),
                         ),
                       ),
-                    );
-                  }),
-                ),
-              ],
+                    ),
+                    Row(
+                      children: List.generate(count, (i) {
+                        final item = AppShell.destinations[i];
+                        final selected = i == selectedIndex;
+                        return SizedBox(
+                          width: slots[i],
+                          child: Semantics(
+                            label: '${item.$2} tab',
+                            button: true,
+                            selected: selected,
+                            child: Tooltip(
+                              message: item.$2,
+                              child: Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  key: ValueKey('tab-${item.$1}'),
+                                  borderRadius: BorderRadius.circular(20),
+                                  onTap: () {
+                                    // Re-tapping the live tab is a no-op rather
+                                    // than a re-navigation. The haptic lives in
+                                    // AppShell, which owns the branch switching.
+                                    if (selected) return;
+                                    onSelect(i);
+                                  },
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      AnimatedScale(
+                                        scale: selected ? 1.1 : 1,
+                                        duration: duration,
+                                        curve: spring,
+                                        child: Icon(
+                                          selected ? item.$4 : item.$3,
+                                          size: 23,
+                                          color: selected
+                                              ? scheme.primary
+                                              : scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      // AnimatedDefaultTextStyle so the weight and
+                                      // colour cross-fade instead of snapping.
+                                      AnimatedDefaultTextStyle(
+                                        duration: duration,
+                                        curve: curve,
+                                        style: labelStyle.copyWith(
+                                          fontWeight: selected
+                                              ? FontWeight.w800
+                                              : FontWeight.w500,
+                                          color: selected
+                                              ? scheme.primary
+                                              : scheme.onSurfaceVariant,
+                                        ),
+                                        child: Text(
+                                          item.$2,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
       ),
     );
+  }
+
+  /// The width a tab needs to show its whole label (at the selected weight, the
+  /// widest), plus a little breathing room, at the user's text size.
+  @visibleForTesting
+  static double labelSlotWidth(
+    String label,
+    TextStyle style,
+    TextScaler textScaler,
+  ) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: style.copyWith(fontWeight: FontWeight.w800),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width + 10;
+  }
+
+  /// Splits [total] between tabs. Equal while every tab's [needs] fits its
+  /// share; otherwise a tab that needs more keeps exactly its need and the
+  /// rest share what is left equally. When even that cannot fit (very large
+  /// text), tabs stay equal and the label ellipsises; its full name stays in
+  /// the tab's semantics label and tooltip.
+  @visibleForTesting
+  static List<double> slotWidths(List<double> needs, double total) {
+    final n = needs.length;
+    final equal = List<double>.filled(n, total / n);
+    if (needs.every((w) => w <= total / n)) return equal;
+    if (needs.fold(0.0, (a, b) => a + b) >= total) return equal;
+    final fixed = List<bool>.filled(n, false);
+    while (true) {
+      var remaining = total;
+      var free = 0;
+      for (var i = 0; i < n; i++) {
+        if (fixed[i]) {
+          remaining -= needs[i];
+        } else {
+          free++;
+        }
+      }
+      final share = remaining / free;
+      var changed = false;
+      for (var i = 0; i < n; i++) {
+        if (!fixed[i] && needs[i] > share) {
+          fixed[i] = true;
+          changed = true;
+        }
+      }
+      if (!changed) {
+        return [for (var i = 0; i < n; i++) fixed[i] ? needs[i] : share];
+      }
+    }
   }
 }
 
@@ -815,18 +887,8 @@ class _TwonDrawerState extends State<TwonDrawer>
               (d) => d.$1 != '/merch',
             ))
               enter(
-                _item(
-                  c,
-                  d.$1,
-                  d.$2 == 'Home'
-                      ? 'Feed'
-                      : d.$2 == 'Chat'
-                      ? 'Messages'
-                      : d.$2 == 'Events'
-                      ? 'Gatherings'
-                      : d.$2,
-                  d.$3,
-                ),
+                // UX-4 Batch C (S9): the same names as the bottom bar.
+                _item(c, d.$1, d.$2, d.$3),
               ),
             enter(
               _item(
@@ -839,7 +901,7 @@ class _TwonDrawerState extends State<TwonDrawer>
             const SizedBox(height: 14),
             enter(_label(c, 'Discover')),
             enter(
-              _group(c, 'Pack Gear', Icons.shopping_bag_outlined, [
+              _group(c, 'Gear', Icons.shopping_bag_outlined, [
                 ('/merch', 'Shop & basket', Icons.storefront_outlined),
                 ('/orders', 'My orders', Icons.receipt_long_outlined),
                 ('/lookbook', 'Lookbook', Icons.photo_library_outlined),

@@ -52,9 +52,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(find.text('Pack Gear'), 200);
+    // UX-4 Batch C (S9): the drawer group is named like the Gear tab.
+    await tester.scrollUntilVisible(find.text('Gear'), 200);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Pack Gear'));
+    await tester.tap(find.text('Gear'));
     await tester.pumpAndSettle();
 
     expect(find.text('My orders'), findsOneWidget);

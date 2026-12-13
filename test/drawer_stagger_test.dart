@@ -108,8 +108,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Community'), findsOneWidget);
-    expect(find.text('Feed'), findsOneWidget);
-    expect(find.text('Messages'), findsOneWidget);
+    // UX-4 Batch C (S9): the drawer uses the bottom bar's names.
+    expect(find.text('Den'), findsOneWidget);
+    expect(find.text('Chat'), findsOneWidget);
     expect(find.text('Gatherings'), findsOneWidget);
     expect(find.text('Discover'), findsOneWidget);
     expect(find.text('Account'), findsOneWidget);

@@ -70,14 +70,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    Rect pillRect() => tester.getRect(
-      find.byWidgetPredicate(
-        (w) =>
-            w is FractionallySizedBox &&
-            w.child is Padding &&
-            (w.child as Padding).child is DecoratedBox,
-      ),
-    );
+    // UX-4 Batch C: the pill is positioned under its tab's slot (slots can
+    // differ in width so every label fits).
+    Rect pillRect() => tester.getRect(find.byKey(const ValueKey('nav-pill')));
 
     final barLeft = tester.getRect(find.byType(SocialBottomBar)).left;
     final first = pillRect();
