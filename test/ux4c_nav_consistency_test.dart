@@ -163,8 +163,9 @@ void main() {
     final handle = tester.ensureSemantics();
     await mountBar(tester, width: 900, selected: 3);
     for (final d in AppShell.destinations) {
+      // UX-4D: each tab's name is announced once (it was "X tab\nX").
       expect(
-        find.bySemanticsLabel(RegExp('^${d.$2} tab\n${d.$2}\$')),
+        find.bySemanticsLabel(RegExp('^${d.$2}\$')),
         findsOneWidget,
         reason: d.$2,
       );
@@ -172,15 +173,14 @@ void main() {
     expect(
       tester.getSemantics(find.byKey(const ValueKey('tab-/events'))),
       matchesSemantics(
-        // The tab's name, then its visible text (as before Batch C).
-        label: 'Gatherings tab\nGatherings',
+        label: 'Gatherings',
+        hint: 'Tab 4 of 5',
         isButton: true,
         isSelected: true,
         hasSelectedState: true,
         hasTapAction: true,
         hasFocusAction: true,
         isFocusable: true,
-        tooltip: 'Gatherings',
       ),
     );
     expect(find.bySemanticsLabel(RegExp('Home|Events')), findsNothing);
