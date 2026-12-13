@@ -121,11 +121,22 @@ class AuthReturn {
     if (status == AuthStatus.authenticated) {
       final user = entityId(state.user);
       if (user.isNotEmpty) _lastUser = user;
-      if (!atLogin && path != '/starting') return null;
+      if (!atLogin && path != '/starting') {
+        // go_router can re-evaluate a stale /starting or /auth location after
+        // the destination itself was evaluated (bootstrap emits authenticated,
+        // then again after the profile refresh). Keep the destination while
+        // the router is on it, so that re-evaluation resolves to the same
+        // page; any other page means it has been used.
+        if (_pending != null && safeTarget(here) != _pending) {
+          _pending = null;
+          _owner = null;
+        }
+        return null;
+      }
       final target = _pending, owner = _owner;
+      if (target != null && (owner == null || owner == user)) return target;
       _pending = null;
       _owner = null;
-      if (target != null && (owner == null || owner == user)) return target;
       return fallback;
     }
 

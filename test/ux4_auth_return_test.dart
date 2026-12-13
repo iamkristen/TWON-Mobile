@@ -73,8 +73,33 @@ void main() {
       expect(r.redirect(signedOut, u('/starting')), '/auth/login');
       expect(r.redirect(signedOut, u('/auth/login')), isNull);
       expect(r.redirect(user('u1'), u('/auth/login')), '/clans/abc');
-      expect(r.pending, isNull, reason: 'used once');
+      expect(r.redirect(user('u1'), u('/clans/abc')), isNull);
+      expect(r.redirect(user('u1'), u('/clans/abc/members')), isNull);
+      expect(r.pending, isNull, reason: 'used once the person moves on');
     });
+
+    test(
+      'a repeated evaluation before landing still restores (bootstrap emits twice)',
+      () {
+        final r = AuthReturn();
+        expect(
+          r.redirect(starting, u('twon://identity/pair?t=tok')),
+          '/starting',
+        );
+        expect(r.redirect(user('u1'), u('/starting')), '/pair?t=tok');
+        expect(r.redirect(user('u1'), u('/starting')), '/pair?t=tok');
+        expect(r.redirect(user('u1'), u('/pair?t=tok')), isNull);
+        // The stale /starting re-evaluation after the target resolves to it again.
+        expect(r.redirect(user('u1'), u('/starting')), '/pair?t=tok');
+        expect(r.redirect(user('u1'), u('/verification/capture')), isNull);
+        expect(r.pending, isNull);
+        expect(
+          r.redirect(user('u1'), u('/starting')),
+          '/feed',
+          reason: 'not restored a second time',
+        );
+      },
+    );
 
     test('cold start with a saved session goes straight to the deep link', () {
       final r = AuthReturn();
@@ -195,6 +220,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('page:clan abc'), findsOneWidget);
     });
+
+    testWidgets(
+      'saved session: authenticated emitted twice still opens the link',
+      (tester) async {
+        final router = build('/pair?t=tok');
+        await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+        expect(find.text('page:starting'), findsOneWidget);
+        // AuthCubit.bootstrap emits authenticated, then again after refreshProfile.
+        state.value = user('u1');
+        state.value = user('u1');
+        await tester.pumpAndSettle();
+        expect(find.text('page:pair tok'), findsOneWidget);
+      },
+    );
 
     testWidgets('warm-start identity pairing link survives sign-in', (
       tester,
