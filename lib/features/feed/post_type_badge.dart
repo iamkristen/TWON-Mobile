@@ -29,7 +29,7 @@ class PostTypeBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(6), border: Border.all(color: border)),
-      child: Text(postTypeDisplayLabel(type), style: TextStyle(color: foreground, fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: .25)),
+      child: Text(postTypeDisplayLabel(type), style: TextStyle(color: foreground, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .25)),
     );
   }
 }

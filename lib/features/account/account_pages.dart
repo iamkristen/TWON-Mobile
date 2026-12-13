@@ -149,7 +149,7 @@ class ProfilePage extends StatelessWidget {
                           stat.$2,
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 12,
                             color: Theme.of(c).colorScheme.onSurfaceVariant,
                           ),
                         ),

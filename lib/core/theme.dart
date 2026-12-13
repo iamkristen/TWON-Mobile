@@ -45,6 +45,15 @@ abstract final class TwonMotion {
       : duration;
 }
 
+/// UX-3 shape roles, the same values as the web apps' `rounded-chip`, `rounded-control`,
+/// `rounded-card` and `rounded-dialog` tokens.
+abstract final class TwonRadius {
+  static const chip = 8.0;
+  static const control = 12.0;
+  static const card = 16.0;
+  static const dialog = 20.0;
+}
+
 /// Dimensional button surface used by the button themes: a vertical gradient,
 /// a thin top-edge highlight, layered shadow, and a tactile press (scale 0.97,
 /// reduced elevation). Disabled buttons are flat; focus shows a moonlight ring.
@@ -55,7 +64,7 @@ Widget twonButtonSurface(
   required List<Color> gradient,
   required Color glow,
   Color? border,
-  double radius = 16,
+  double radius = TwonRadius.control,
 }) {
   final scheme = Theme.of(context).colorScheme;
   final disabled = states.contains(WidgetState.disabled);
@@ -231,7 +240,7 @@ ThemeData twonTheme(Brightness brightness) {
             : const Color(0xfff2f4f9),
       );
   final border = OutlineInputBorder(
-    borderRadius: BorderRadius.circular(16),
+    borderRadius: BorderRadius.circular(TwonRadius.control),
     borderSide: BorderSide(
       color: dark ? const Color(0xff2d4a6e) : const Color(0xffdbe1ea),
     ),
@@ -354,8 +363,8 @@ ThemeData twonTheme(Brightness brightness) {
     labelSmall: TextStyle(
       fontFamily: 'Inter',
       fontWeight: FontWeight.w500,
-      fontSize: 11,
-      height: 1.45,
+      fontSize: 12,
+      height: 1.4,
       letterSpacing: 0.5,
       color: scheme.onSurface,
     ),
@@ -424,16 +433,16 @@ ThemeData twonTheme(Brightness brightness) {
     popupMenuTheme: PopupMenuThemeData(
       color: scheme.surfaceContainerHigh,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(TwonRadius.card)),
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: scheme.surface,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(TwonRadius.dialog)),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(TwonRadius.card)),
     ),
     textSelectionTheme: TextSelectionThemeData(
       cursorColor: scheme.primary,
@@ -456,7 +465,7 @@ ThemeData twonTheme(Brightness brightness) {
       elevation: 0,
       margin: const EdgeInsets.only(bottom: 16),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(TwonRadius.card),
         side: BorderSide(
           color: dark
               ? TwonPalette.moonBlue.withValues(alpha: .16)
@@ -477,6 +486,9 @@ ThemeData twonTheme(Brightness brightness) {
         ),
       ),
       contentPadding: const EdgeInsets.all(16),
+      // UX-3: helper and error text wrap instead of being cut off at large text sizes.
+      helperMaxLines: 3,
+      errorMaxLines: 3,
     ),
     // Primary: restrained crimson gradient with depth and a tactile press.
     filledButtonTheme: FilledButtonThemeData(
@@ -484,7 +496,7 @@ ThemeData twonTheme(Brightness brightness) {
           FilledButton.styleFrom(
             minimumSize: const Size(48, 50),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(TwonRadius.control),
             ),
             textStyle: const TextStyle(
               fontFamily: 'Inter',
@@ -512,7 +524,7 @@ ThemeData twonTheme(Brightness brightness) {
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         minimumSize: const Size(44, 44),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(TwonRadius.control)),
         textStyle: const TextStyle(
           fontFamily: 'Inter',
           fontWeight: FontWeight.w600,
@@ -531,7 +543,7 @@ ThemeData twonTheme(Brightness brightness) {
               ? TwonPalette.moonBlue.withValues(alpha: .45)
               : const Color(0xffc5d0de),
         ),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(TwonRadius.control)),
         textStyle: const TextStyle(
           fontFamily: 'Inter',
           fontWeight: FontWeight.w600,
@@ -558,7 +570,7 @@ ThemeData twonTheme(Brightness brightness) {
       backgroundColor: scheme.surface,
       showDragHandle: true,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(TwonRadius.dialog)),
       ),
     ),
   );

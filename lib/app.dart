@@ -633,7 +633,7 @@ class SocialBottomBar extends StatelessWidget {
                                     duration: duration,
                                     curve: curve,
                                     style: TextStyle(
-                                      fontSize: 10,
+                                      fontSize: 12,
                                       height: 1.1,
                                       fontWeight: selected
                                           ? FontWeight.w800
@@ -919,7 +919,7 @@ class _TwonDrawerState extends State<TwonDrawer>
       label,
       style: TextStyle(
         color: Theme.of(c).colorScheme.onSurfaceVariant,
-        fontSize: 10,
+        fontSize: 12,
         fontWeight: FontWeight.w700,
         letterSpacing: .3,
       ),

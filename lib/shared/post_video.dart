@@ -519,7 +519,7 @@ class _PostVideoState extends State<PostVideo> with WidgetsBindingObserver {
                         if (!compact)
                           Text(
                             '${_time(position)} / ${_time(total)}',
-                            style: const TextStyle(color: fg, fontSize: 11),
+                            style: const TextStyle(color: fg, fontSize: 12),
                           ),
                         IconButton(
                           key: const ValueKey('post-video-mute'),

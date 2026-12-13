@@ -645,7 +645,7 @@ class _PostCardState extends State<PostCard> {
                               child: Text(
                                 relativePostTime(post.text('createdAt')),
                                 style: TextStyle(
-                                  fontSize: 11,
+                                  fontSize: 12,
                                   color: scheme.onSurfaceVariant,
                                 ),
                               ),
@@ -2414,9 +2414,9 @@ class _CommentsPaneState extends State<CommentsPane> {
                       style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                     // POST-1: the anonymous author of an anonymous post (no name, no profile).
                     if (author['isPostAuthor'] == true)
-                      Text('Author', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Theme.of(c).colorScheme.primary)),
+                      Text('Author', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Theme.of(c).colorScheme.primary)),
                     Text(relativePostTime(row.text('createdAt')),
-                      style: TextStyle(fontSize: 11, color: muted)),
+                      style: TextStyle(fontSize: 12, color: muted)),
                   ],
                 ),
                 if (row.text('text').isNotEmpty)
@@ -2487,7 +2487,7 @@ class _CommentsPaneState extends State<CommentsPane> {
                 color: liked ? Theme.of(c).colorScheme.primary : muted),
             ),
             if (row.number('likeCount') > 0)
-              Text('${row.number('likeCount')}', style: TextStyle(fontSize: 11, color: muted)),
+              Text('${row.number('likeCount')}', style: TextStyle(fontSize: 12, color: muted)),
           ]),
         ],
       ),
