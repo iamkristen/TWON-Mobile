@@ -14,6 +14,7 @@ import 'core/push.dart';
 import 'features/chat/chat_safety.dart';
 import 'features/auth/auth_cubit.dart';
 import 'features/auth/auth_pages.dart';
+import 'features/auth/auth_return.dart';
 import 'features/feed/feed_pages.dart';
 import 'features/feed/post_engagement_cubit.dart';
 import 'features/feed/saved_posts_page.dart';
@@ -165,20 +166,12 @@ class _AuthRefresh extends ChangeNotifier {
 GoRouter _router(AuthCubit auth, Listenable refresh) {
   final createPostKey = GlobalKey<PostEditorState>();
   final editPostKey = GlobalKey<PostEditorState>();
+  // UX-4 (S10): remembers the page sign-in interrupted and restores it after.
+  final returnTo = AuthReturn();
   return GoRouter(
     initialLocation: '/feed',
     refreshListenable: refresh,
-    redirect: (c, s) {
-      final status = auth.state.status;
-      if (status == AuthStatus.starting) {
-        return s.uri.path == '/starting' ? null : '/starting';
-      }
-      final login = s.uri.path.startsWith('/auth');
-      if (status != AuthStatus.authenticated) {
-        return login ? null : '/auth/login';
-      }
-      return login || s.uri.path == '/starting' ? '/feed' : null;
-    },
+    redirect: (c, s) => returnTo.redirect(auth.state, s.uri),
     errorBuilder: (c, s) => Scaffold(
       appBar: AppBar(title: const Text('TWON')),
       body: ErrorPanel('This page is unavailable.', retry: () => c.go('/feed')),

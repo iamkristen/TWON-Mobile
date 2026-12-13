@@ -14,8 +14,12 @@ class AuthState {
     this.busy = false,
     this.error,
     this.challenge,
+    this.expired = false,
   });
   final AuthStatus status;
+
+  /// UX-4 (S10): signed out because the session expired, not by choice.
+  final bool expired;
   final Json? user;
   final bool busy;
   final String? error, challenge;
@@ -24,7 +28,7 @@ class AuthState {
 class AuthCubit extends Cubit<AuthState> {
   AuthCubit(this.api) : super(const AuthState()) {
     _expired = api.expired.stream.listen(
-      (_) => emit(const AuthState(status: AuthStatus.signedOut)),
+      (_) => emit(const AuthState(status: AuthStatus.signedOut, expired: true)),
     );
   }
   final DioRepository api;
