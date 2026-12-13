@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -402,7 +403,7 @@ GoRouter _router(AuthCubit auth, Listenable refresh) {
   );
 }
 
-class AppShell extends StatelessWidget {
+class AppShell extends StatefulWidget {
   const AppShell({
     super.key,
     required this.path,
@@ -427,31 +428,83 @@ class AppShell extends StatelessWidget {
     ('/merch', 'Gear', Icons.shopping_bag_outlined, Icons.shopping_bag_rounded),
   ];
 
+  // UX-4D: the Chat screen is headed with its tab's name, as on the WebApp.
   String get title => switch (path) {
     '/clans' => 'Clans',
-    '/messages' => 'Pack Chat',
+    '/messages' => 'Chat',
     '/events' => 'Gatherings',
     '/merch' => 'Pack Gear',
     _ => '',
   };
 
   @override
+  State<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends State<AppShell> {
+  final _scaffold = GlobalKey<ScaffoldState>();
+  bool _drawerOpen = false;
+
+  String get path => widget.path;
+  Widget get child => widget.child;
+  StatefulNavigationShell? get navigationShell => widget.navigationShell;
+  String get title => widget.title;
+
+  bool get _offDen =>
+      navigationShell != null && navigationShell!.currentIndex != 0;
+
+  // A stable reference: BackButtonListener re-registers when it changes.
+  Future<bool> _onBackButton() async => _handleBack();
+
+  /// UX-4D: Android Back on the shell, in order. Returns whether it was
+  /// handled here; otherwise the router's normal pop runs.
+  ///  1. Something above this shell (a pushed page, dialog or sheet) is
+  ///     handled by the router, as before.
+  ///  2. An open drawer closes.
+  ///  3. A page or sheet inside the current tab pops, as before.
+  ///  4. On a primary tab other than Den, Back returns to Den (keeping Den's
+  ///     state). On Den, Back is left to the system, which closes the app.
+  bool _handleBack() {
+    if (!mounted) return false;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    final scaffold = _scaffold.currentState;
+    if (scaffold != null && scaffold.isDrawerOpen) {
+      scaffold.closeDrawer();
+      return true;
+    }
+    if (GoRouter.maybeOf(context)?.canPop() ?? false) return false;
+    if (_offDen) {
+      navigationShell!.goBranch(0);
+      return true;
+    }
+    return false;
+  }
+
+  @override
   Widget build(BuildContext c) {
     final scheme = Theme.of(c).colorScheme;
     final primary = navigationShell != null;
     final titledPrimary = primary && path != '/feed' && title.isNotEmpty;
+    final compactTitle = titledPrimary && MediaQuery.sizeOf(c).width < 360;
     final postEditor =
         path == '/posts/new' || RegExp(r'^/posts/[^/]+/edit$').hasMatch(path);
     if (postEditor) return Scaffold(body: SafeArea(child: child));
 
-    return Scaffold(
+    final scaffold = Scaffold(
+      key: _scaffold,
+      onDrawerChanged: (open) => setState(() => _drawerOpen = open),
       appBar: AppBar(
         leading: !primary && c.canPop()
             ? BackButton(onPressed: () => c.pop())
             : null,
-        titleSpacing: titledPrimary ? 16 : 0,
+        // UX-4D: on a narrow phone (under 360 dp) a titled tab page trims only
+        // padding: the leading slot to its 48 dp button, the title gaps and
+        // the trailing spacer, so "Gatherings" fits whole. Every action and
+        // its 48 dp target is kept.
+        leadingWidth: compactTitle ? 48 : null,
+        titleSpacing: compactTitle ? 4 : (titledPrimary ? 16 : 0),
         title: titledPrimary
-            ? Text(title, overflow: TextOverflow.ellipsis)
+            ? ShellTitle(title)
             : const BrandWordmark(width: 104),
         actions: [
           IconButton(
@@ -468,7 +521,7 @@ class AppShell extends StatelessWidget {
               onPressed: () => c.push('/settings'),
               icon: const Icon(Icons.settings_outlined, size: 22),
             ),
-          const SizedBox(width: 6),
+          SizedBox(width: compactTitle ? 0 : 6),
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
@@ -496,6 +549,75 @@ class AppShell extends StatelessWidget {
               },
             )
           : null,
+    );
+    // UX-4D: Back is claimed (so Android, including predictive Back, hands it
+    // to the app) only while it has something to do here: an open drawer, or
+    // a primary tab other than Den. On Den it is left to the system.
+    final guarded = PopScope(
+      canPop: !(_drawerOpen || _offDen),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleBack();
+      },
+      child: scaffold,
+    );
+    // Takes Back before the router does, so an open drawer closes rather than
+    // the page beneath it popping.
+    if (Router.maybeOf(c)?.backButtonDispatcher == null) return guarded;
+    return BackButtonListener(
+      onBackButtonPressed: _onBackButton,
+      child: guarded,
+    );
+  }
+}
+
+/// UX-4D: a top-level page title that keeps its whole word. At the theme size
+/// when it fits; on a narrow bar or with large text it eases down only as far
+/// as it must, never below [minEffectiveSize] logical pixels as rendered. Only
+/// past that floor would it ellipsise (see the UX-4D report).
+class ShellTitle extends StatelessWidget {
+  const ShellTitle(this.text, {super.key});
+  final String text;
+  static const double minEffectiveSize = 16;
+
+  @override
+  Widget build(BuildContext c) {
+    final style = DefaultTextStyle.of(c).style;
+    final scaler = MediaQuery.textScalerOf(c);
+    final direction = Directionality.of(c);
+    return Semantics(
+      header: true,
+      child: LayoutBuilder(
+        builder: (c, box) {
+          double widthAt(double size) {
+            final painter = TextPainter(
+              text: TextSpan(
+                text: text,
+                style: style.copyWith(fontSize: size),
+              ),
+              textDirection: direction,
+              textScaler: scaler,
+              maxLines: 1,
+            )..layout();
+            final w = painter.width;
+            painter.dispose();
+            return w;
+          }
+
+          var size = style.fontSize ?? 20;
+          while (box.maxWidth.isFinite &&
+              widthAt(size) > box.maxWidth &&
+              scaler.scale(size - .5) >= minEffectiveSize) {
+            size -= .5;
+          }
+          return Text(
+            text,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: style.copyWith(fontSize: size),
+          );
+        },
+      ),
     );
   }
 }
@@ -594,73 +716,89 @@ class SocialBottomBar extends StatelessWidget {
                         ),
                       ),
                     ),
-                    Row(
-                      children: List.generate(count, (i) {
-                        final item = AppShell.destinations[i];
-                        final selected = i == selectedIndex;
-                        return SizedBox(
-                          width: slots[i],
-                          child: Semantics(
-                            label: '${item.$2} tab',
-                            button: true,
-                            selected: selected,
-                            child: Tooltip(
-                              message: item.$2,
-                              child: Material(
-                                color: Colors.transparent,
-                                child: InkWell(
-                                  key: ValueKey('tab-${item.$1}'),
-                                  borderRadius: BorderRadius.circular(20),
-                                  onTap: () {
-                                    // Re-tapping the live tab is a no-op rather
-                                    // than a re-navigation. The haptic lives in
-                                    // AppShell, which owns the branch switching.
-                                    if (selected) return;
-                                    onSelect(i);
-                                  },
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      AnimatedScale(
-                                        scale: selected ? 1.1 : 1,
-                                        duration: duration,
-                                        curve: spring,
-                                        child: Icon(
-                                          selected ? item.$4 : item.$3,
-                                          size: 23,
-                                          color: selected
-                                              ? scheme.primary
-                                              : scheme.onSurfaceVariant,
-                                        ),
+                    // UX-4D: tab semantics as Material's NavigationBar gives
+                    // them: a tab bar of tabs, each one node announcing its
+                    // name once, its selected state and its position. The
+                    // tooltip stays visual (it repeated the name before).
+                    Semantics(
+                      role: SemanticsRole.tabBar,
+                      container: true,
+                      explicitChildNodes: true,
+                      child: Row(
+                        children: List.generate(count, (i) {
+                          final item = AppShell.destinations[i];
+                          final selected = i == selectedIndex;
+                          return SizedBox(
+                            width: slots[i],
+                            child: MergeSemantics(
+                              child: Semantics(
+                                role: SemanticsRole.tab,
+                                button: true,
+                                selected: selected,
+                                hint: MaterialLocalizations.of(
+                                  c,
+                                ).tabLabel(tabIndex: i + 1, tabCount: count),
+                                child: Tooltip(
+                                  message: item.$2,
+                                  excludeFromSemantics: true,
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    child: InkWell(
+                                      key: ValueKey('tab-${item.$1}'),
+                                      borderRadius: BorderRadius.circular(20),
+                                      onTap: () {
+                                        // Re-tapping the live tab is a no-op rather
+                                        // than a re-navigation. The haptic lives in
+                                        // AppShell, which owns the branch switching.
+                                        if (selected) return;
+                                        onSelect(i);
+                                      },
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          AnimatedScale(
+                                            scale: selected ? 1.1 : 1,
+                                            duration: duration,
+                                            curve: spring,
+                                            child: Icon(
+                                              selected ? item.$4 : item.$3,
+                                              size: 23,
+                                              color: selected
+                                                  ? scheme.primary
+                                                  : scheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          // AnimatedDefaultTextStyle so the weight and
+                                          // colour cross-fade instead of snapping.
+                                          AnimatedDefaultTextStyle(
+                                            duration: duration,
+                                            curve: curve,
+                                            style: labelStyle.copyWith(
+                                              fontWeight: selected
+                                                  ? FontWeight.w800
+                                                  : FontWeight.w500,
+                                              color: selected
+                                                  ? scheme.primary
+                                                  : scheme.onSurfaceVariant,
+                                            ),
+                                            child: Text(
+                                              item.$2,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                      const SizedBox(height: 4),
-                                      // AnimatedDefaultTextStyle so the weight and
-                                      // colour cross-fade instead of snapping.
-                                      AnimatedDefaultTextStyle(
-                                        duration: duration,
-                                        curve: curve,
-                                        style: labelStyle.copyWith(
-                                          fontWeight: selected
-                                              ? FontWeight.w800
-                                              : FontWeight.w500,
-                                          color: selected
-                                              ? scheme.primary
-                                              : scheme.onSurfaceVariant,
-                                        ),
-                                        child: Text(
-                                          item.$2,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                        );
-                      }),
+                          );
+                        }),
+                      ),
                     ),
                   ],
                 );
