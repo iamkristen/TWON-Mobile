@@ -590,6 +590,8 @@ class NotificationTile extends StatelessWidget {
     final scheme = Theme.of(d).colorScheme;
     return UnreadSurface(
       unread: !read,
+      // UX-5A: the row label below already starts with "Unread."; say it once.
+      announce: false,
       child: Semantics(
         label:
             '${read ? '' : 'Unread. '}${system ? '' : '$actor '}${n.text('content')}'
