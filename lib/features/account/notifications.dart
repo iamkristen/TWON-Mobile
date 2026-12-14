@@ -163,15 +163,30 @@ class NotificationBell extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     final counter = c.read<NotificationCounter?>();
-    Widget bell(int count) => IconButton(
-      tooltip: count > 0 ? 'Notifications, $count unread' : 'Notifications',
-      onPressed: () => c.push('/notifications'),
-      icon: Badge(
-        isLabelVisible: count > 0,
-        label: Text(unreadBadgeLabel(count)),
-        child: const Icon(Icons.notifications_none_rounded, size: 23),
-      ),
-    );
+    // UX-5A: one spoken name. The badge digits are visual only (they used to
+    // become the whole label, "6"); the tooltip shows the same words without
+    // being announced a second time.
+    Widget bell(int count) {
+      final name = count > 0 ? 'Notifications, $count unread' : 'Notifications';
+      return Tooltip(
+        message: name,
+        excludeFromSemantics: true,
+        child: IconButton(
+          onPressed: () => c.push('/notifications'),
+          // Merges into the button's own node, as the badge digits did before.
+          icon: Semantics(
+            label: name,
+            child: ExcludeSemantics(
+              child: Badge(
+                isLabelVisible: count > 0,
+                label: Text(unreadBadgeLabel(count)),
+                child: const Icon(Icons.notifications_none_rounded, size: 23),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     if (counter == null) return bell(0);
     return ValueListenableBuilder<int>(
       valueListenable: counter.unread,

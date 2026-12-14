@@ -657,11 +657,18 @@ class BrandEmptyState extends StatelessWidget {
 }
 
 /// List row surface for unread-aware items (chats, signals): a soft tint and
-/// a crimson edge when unread, a plain surface once read. Announces "Unread".
+/// a crimson edge when unread, a plain surface once read. Announces "Unread",
+/// unless [announce] is false because the row's own label already says it.
 class UnreadSurface extends StatelessWidget {
-  const UnreadSurface({super.key, required this.unread, required this.child});
+  const UnreadSurface({
+    super.key,
+    required this.unread,
+    required this.child,
+    this.announce = true,
+  });
   final bool unread;
   final Widget child;
+  final bool announce;
   @override
   Widget build(BuildContext c) {
     final scheme = Theme.of(c).colorScheme;
@@ -672,7 +679,7 @@ class UnreadSurface extends StatelessWidget {
               : scheme.primary.withValues(alpha: .05))
         : Colors.transparent;
     return Semantics(
-      value: unread ? 'Unread' : null,
+      value: unread && announce ? 'Unread' : null,
       child: AnimatedContainer(
         duration: TwonMotion.of(c, TwonMotion.base),
         curve: TwonMotion.curve,
