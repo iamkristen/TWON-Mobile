@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/theme.dart';
 import '../../core/models.dart';
 import '../../core/api.dart';
+import '../../core/collection_cubit.dart';
+import '../auth/auth_cubit.dart';
 import '../../shared/widgets.dart';
 import '../../shared/forms.dart';
 import '../feed/feed_pages.dart';
@@ -28,8 +31,36 @@ class ClansPage extends StatefulWidget {
 
 class _ClansPageState extends State<ClansPage> {
   String q = '';
+
+  /// UX-5B4m: the viewer's own clan (`clans/me`) drives the "Your clan" shortcut
+  /// and Create clan eligibility. It loads once per signed-in account, beside the
+  /// directory (which never waits for it); a new account gets a new loader, and the
+  /// old one is closed, so a late answer for a previous account is dropped.
   @override
-  Widget build(BuildContext c) => Column(
+  Widget build(BuildContext c) {
+    final account = c.select((AuthCubit auth) => auth.userId);
+    return BlocProvider<DetailCubit>(
+      key: ValueKey('clans-me:$account'),
+      create: (c) => DetailCubit(repository(c), 'clans/me')..load(),
+      child: BlocBuilder<DetailCubit, DetailState>(
+        builder: (c, me) => _directory(c, _MyClan.of(me)),
+      ),
+    );
+  }
+
+  /// Opens [route] and, when the visit could have changed membership (creating,
+  /// joining or leaving a clan), reads `clans/me` again on return. No polling.
+  Future<void> _open(
+    BuildContext c,
+    String route, {
+    required bool recheck,
+  }) async {
+    final me = c.read<DetailCubit>();
+    await c.push(route);
+    if (mounted && recheck && !me.isClosed) me.load();
+  }
+
+  Widget _directory(BuildContext c, _MyClan mine) => Column(
     children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -45,14 +76,59 @@ class _ClansPageState extends State<ClansPage> {
               ),
             ),
             const SizedBox(width: 10),
-            IconButton.filled(
-              tooltip: 'Create clan',
-              style: TwonButtonStyles.filledIcon(),
-              onPressed: () => c.push('/clans/new'),
-              icon: const Icon(Icons.add),
-            ),
+            // Members can't start a second clan (the server enforces it too). Until
+            // membership is known, or if it can't be read, the action stays available.
+            mine.isMember
+                ? Semantics(
+                    button: true,
+                    enabled: false,
+                    label: 'Create clan',
+                    hint: "Unavailable. You're already in a clan.",
+                    excludeSemantics: true,
+                    child: IconButton.filled(
+                      tooltip: "You're already in a clan",
+                      style: TwonButtonStyles.filledIcon(),
+                      onPressed: null,
+                      icon: const Icon(Icons.add),
+                    ),
+                  )
+                : IconButton.filled(
+                    tooltip: 'Create clan',
+                    style: TwonButtonStyles.filledIcon(),
+                    onPressed: () => _open(c, '/clans/new', recheck: true),
+                    icon: const Icon(Icons.add),
+                  ),
           ],
         ),
+      ),
+      // The shortcut block grows in (no jump) when membership arrives; it is empty
+      // for non-members, while loading and on error, so it takes no space then.
+      AnimatedSize(
+        duration: MediaQuery.disableAnimationsOf(c)
+            ? Duration.zero
+            : const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+        alignment: Alignment.topCenter,
+        child: mine.isMember
+            ? Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      "You're already in a clan.",
+                      textAlign: TextAlign.end,
+                      style: Theme.of(c).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 6),
+                    _YourClanShortcut(
+                      mine,
+                      onTap: () => _open(c, '/clans/${mine.id}', recheck: true),
+                    ),
+                  ],
+                ),
+              )
+            : const SizedBox(width: double.infinity),
       ),
       Expanded(
         child: CollectionView(
@@ -79,13 +155,86 @@ class _ClansPageState extends State<ClansPage> {
               ),
 
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => d.push('/clans/${clan.id}'),
+              // Membership can only change by visiting your own clan (leave) or, for
+              // a non-member or unknown state, any clan (join); recheck only then.
+              onTap: () => _open(
+                d,
+                '/clans/${clan.id}',
+                recheck: !mine.isMember || clan.id == mine.id,
+              ),
             ),
           ),
         ),
       ),
     ],
   );
+}
+
+/// UX-5B4m: what `clans/me` says about the viewer. Not a member while loading, on
+/// error or for the API's empty answer, so nothing is claimed before it is known.
+class _MyClan {
+  const _MyClan(this.clan, this.membership);
+  factory _MyClan.of(DetailState s) {
+    final me = s.item;
+    return _MyClan(
+      me?.object('clan') ?? const {},
+      me?.object('membership') ?? const {},
+    );
+  }
+  final Json clan;
+  final Json membership;
+  String get id => entityId(clan);
+  bool get isMember => id.isNotEmpty;
+  String get name => '${clan['name'] ?? ''}';
+  String get logo => '${clan['logo'] ?? ''}';
+  String get title => '${membership['title'] ?? ''}';
+}
+
+/// UX-5B4m: shortcut to the viewer's own clan, above the directory. One button
+/// whose spoken name is the full clan name and title; the logo is decorative.
+class _YourClanShortcut extends StatelessWidget {
+  const _YourClanShortcut(this.mine, {required this.onTap});
+  final _MyClan mine;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext c) {
+    final scheme = Theme.of(c).colorScheme;
+    final detail = mine.title.isEmpty
+        ? mine.name
+        : '${mine.name} · ${mine.title}';
+    return Card(
+      key: const ValueKey('your-clan-shortcut'),
+      margin: EdgeInsets.zero,
+      child: Semantics(
+        button: true,
+        label: 'Your clan, $detail',
+        onTap: onTap,
+        excludeSemantics: true,
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 8,
+          ),
+          leading: MemberAvatar({'avatar': mine.logo, 'fullName': mine.name}),
+          title: Text(
+            'Your clan',
+            style: Theme.of(c).textTheme.labelMedium?.copyWith(
+              color: scheme.primary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          subtitle: Text(
+            detail,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: onTap,
+        ),
+      ),
+    );
+  }
 }
 
 class ClanPage extends StatelessWidget {
