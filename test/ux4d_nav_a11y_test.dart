@@ -329,7 +329,7 @@ void main() {
           final effective = p.textScaler.scale(p.text.style!.fontSize!);
           expect(effective, greaterThanOrEqualTo(ShellTitle.minEffectiveSize));
           // Every action is still there, each at least 48 x 48.
-          for (final tip in ['Find members', 'Notifications', 'Settings']) {
+          for (final tip in ['Find members', 'Your Signals', 'Settings']) {
             final button = find.descendant(
               of: find.byType(AppBar),
               matching: find.byTooltip(tip),

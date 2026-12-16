@@ -167,7 +167,7 @@ class NotificationBell extends StatelessWidget {
     // become the whole label, "6"); the tooltip shows the same words without
     // being announced a second time.
     Widget bell(int count) {
-      final name = count > 0 ? 'Notifications, $count unread' : 'Notifications';
+      final name = count > 0 ? 'Your Signals, $count unread' : 'Your Signals';
       return Tooltip(
         message: name,
         excludeFromSemantics: true,

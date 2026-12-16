@@ -32,7 +32,7 @@ int unreadMentions(SemanticsData d) =>
 
 void main() {
   group('UX-5A notification bell', () {
-    testWidgets('names the bell "Notifications, N unread", not the bare count', (
+    testWidgets('names the bell "Your Signals, N unread", not the bare count', (
       t,
     ) async {
       final h = t.ensureSemantics();
@@ -41,7 +41,7 @@ void main() {
       expect(
         node,
         isSemantics(
-          label: 'Notifications, 6 unread',
+          label: 'Your Signals, 6 unread',
           isButton: true,
           hasTapAction: true,
           isEnabled: true,
@@ -54,18 +54,18 @@ void main() {
       expect(find.bySemanticsLabel('6'), findsNothing);
       // Visual badge and long-press tooltip are unchanged.
       expect(find.text('6'), findsOneWidget);
-      expect(find.byTooltip('Notifications, 6 unread'), findsOneWidget);
+      expect(find.byTooltip('Your Signals, 6 unread'), findsOneWidget);
       h.dispose();
     });
 
-    testWidgets('no unread: "Notifications" and no badge', (t) async {
+    testWidgets('no unread: "Your Signals" and no badge', (t) async {
       final h = t.ensureSemantics();
       await pumpBell(t, 0);
       expect(
         t.getSemantics(find.byType(IconButton)).label,
-        'Notifications',
+        'Your Signals',
       );
-      expect(find.byTooltip('Notifications'), findsOneWidget);
+      expect(find.byTooltip('Your Signals'), findsOneWidget);
       h.dispose();
     });
 
@@ -76,7 +76,7 @@ void main() {
       await pumpBell(t, 150);
       expect(
         t.getSemantics(find.byType(IconButton)).label,
-        'Notifications, 150 unread',
+        'Your Signals, 150 unread',
       );
       expect(find.text('99+'), findsOneWidget);
       h.dispose();
@@ -90,7 +90,7 @@ void main() {
         MaterialApp(
           home: Scaffold(
             body: IconButton(
-              tooltip: 'Notifications, 6 unread',
+              tooltip: 'Your Signals, 6 unread',
               onPressed: () {},
               icon: const Badge(
                 label: Text('6'),

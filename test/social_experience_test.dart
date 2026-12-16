@@ -309,12 +309,12 @@ void main() {
     },
   );
   testWidgets(
-    'tab switching preserves feed position and the top Settings follows Notifications',
+    'tab switching preserves feed position and the top Settings follows Your Signals',
     (tester) async {
       final h = Harness();
       await h.mount(tester);
       final settings = tester.getCenter(find.byTooltip('Settings'));
-      final notifications = tester.getCenter(find.byTooltip('Notifications'));
+      final notifications = tester.getCenter(find.byTooltip('Your Signals'));
       expect(settings.dx, greaterThan(notifications.dx));
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -650));
       await tester.pumpAndSettle();
@@ -582,7 +582,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('tab-/messages')));
       await tester.pumpAndSettle();
       expect(find.byTooltip('Search chats'), findsOneWidget);
-      expect(find.byTooltip('Notifications'), findsNothing);
+      expect(find.byTooltip('Your Signals'), findsNothing);
       expect(find.byTooltip('New conversation'), findsNothing);
       await capture(tester, 'TWON-clean-chat');
       await tester.tap(find.byTooltip('Search chats'));

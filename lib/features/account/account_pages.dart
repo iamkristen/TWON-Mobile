@@ -540,12 +540,12 @@ class NotificationsPage extends StatelessWidget {
             onSuccess: (_) {
               counter?.refresh(now: true);
               counter?.remoteChanged.value++; // reload this list as read
-              notice(c, 'Notifications marked as read.');
+              notice(c, 'All signals marked as read.');
             },
           ),
         ],
       ),
-      empty: 'All quiet. No signals yet.',
+      empty: 'All quiet. No signals from the pack yet.',
       emptyAsset: 'no-clan-found',
       builder: (d, n, r) => NotificationTile(
         n,

@@ -487,11 +487,16 @@ class PageHeading extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          title,
-          style: Theme.of(c).textTheme.headlineSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-            letterSpacing: -.5,
+        // A11Y-FINAL (R6): the page's title is announced as a heading, so screen
+        // reader users can jump to it (it was read as plain text).
+        Semantics(
+          header: true,
+          child: Text(
+            title,
+            style: Theme.of(c).textTheme.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              letterSpacing: -.5,
+            ),
           ),
         ),
         if (description.isNotEmpty) const SizedBox(height: 6),

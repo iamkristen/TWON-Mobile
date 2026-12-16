@@ -468,7 +468,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('5'), findsOneWidget);
-      expect(find.byTooltip('Notifications, 5 unread'), findsOneWidget);
+      expect(find.byTooltip('Your Signals, 5 unread'), findsOneWidget);
       counter.dispose();
     });
   });

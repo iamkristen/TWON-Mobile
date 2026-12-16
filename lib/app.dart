@@ -1032,7 +1032,7 @@ class _TwonDrawerState extends State<TwonDrawer>
               _item(
                 c,
                 '/notifications',
-                'Notifications',
+                'Your Signals',
                 Icons.notifications_none_rounded,
               ),
             ),
