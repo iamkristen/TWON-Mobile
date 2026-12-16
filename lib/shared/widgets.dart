@@ -489,7 +489,11 @@ class PageHeading extends StatelessWidget {
       children: [
         // A11Y-FINAL (R6): the page's title is announced as a heading, so screen
         // reader users can jump to it (it was read as plain text).
+        // `container` gives the title its own node: without it the header flag
+        // landed on the enclosing group, so on the Clan page the name, member
+        // count, description and even the Join/Report buttons became one heading.
         Semantics(
+          container: true,
           header: true,
           child: Text(
             title,
@@ -500,11 +504,16 @@ class PageHeading extends StatelessWidget {
           ),
         ),
         if (description.isNotEmpty) const SizedBox(height: 6),
+        // Its own node too, so it is read after the heading, not folded into
+        // the surrounding group (which is spoken before its children).
         if (description.isNotEmpty)
-          Text(
-            description,
-            style: Theme.of(c).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(c).colorScheme.onSurfaceVariant,
+          Semantics(
+            container: true,
+            child: Text(
+              description,
+              style: Theme.of(c).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(c).colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
       ],

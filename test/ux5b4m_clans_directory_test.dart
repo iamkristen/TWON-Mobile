@@ -520,7 +520,9 @@ void main() {
       final text = tester.renderObject<RenderParagraph>(
         find.descendant(of: shortcut, matching: find.text('$long · Alpha')),
       );
-      expect(text.didExceedMaxLines, isTrue); // visually clamped to two lines
+      // A11Y-FINAL (V2): at enlarged text the full name wraps (no ellipsis);
+      // the two-line clamp now applies at normal text sizes only.
+      expect(text.didExceedMaxLines, isFalse);
       expect(createUnavailable, findsOneWidget);
       await h.close(tester);
       semantics.dispose();

@@ -44,6 +44,79 @@ IconData postTypeIcon(String value) => switch (value) {
   _ => Icons.chat_bubble_outline_rounded,
 };
 
+/// A11Y-FINAL (V1): the Everyone / Following switch. At large text sizes (up to
+/// the largest iOS accessibility size) a label no longer fits half the width,
+/// and side by side it was broken mid-word and clipped by the rounded ends. When
+/// either label would not fit its half, the two segments are stacked instead,
+/// each full width. Normal text sizes keep the side-by-side switch unchanged.
+/// As a last resort a label is scaled down rather than broken mid-word.
+class FeedViewToggle extends StatelessWidget {
+  const FeedViewToggle({
+    super.key,
+    required this.following,
+    required this.onChanged,
+  });
+  final bool following;
+  final ValueChanged<bool> onChanged;
+  static const labels = ['Everyone', 'Following'];
+
+  /// Horizontal space a segment needs around its label: Material 3's 12 dp
+  /// padding on each side, the 1 dp outline, and a little slack.
+  @visibleForTesting
+  static const double segmentChrome = 32;
+
+  /// Whether the labels need the stacked layout at [width].
+  @visibleForTesting
+  static bool stacks(double width, TextStyle? style, TextScaler scaler) {
+    // Normal and smaller text keep the side-by-side switch exactly as before.
+    if (scaler.scale(1) <= 1) return false;
+    final half = width / 2;
+    for (final label in labels) {
+      final painter = TextPainter(
+        text: TextSpan(text: label, style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final need = painter.width + segmentChrome;
+      painter.dispose();
+      if (need > half) return true;
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final style = Theme.of(c).textTheme.labelLarge;
+    final scaler = MediaQuery.textScalerOf(c);
+    return LayoutBuilder(
+      builder: (c, box) {
+        final stacked = stacks(box.maxWidth, style, scaler);
+        Widget label(String text) => FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(text, maxLines: 1, softWrap: false),
+        );
+        final toggle = SegmentedButton<bool>(
+          key: const Key('feed-view'),
+          direction: stacked ? Axis.vertical : Axis.horizontal,
+          showSelectedIcon: false,
+          segments: [
+            ButtonSegment(value: false, label: label(labels[0])),
+            ButtonSegment(value: true, label: label(labels[1])),
+          ],
+          selected: {following},
+          onSelectionChanged: (v) => onChanged(v.first),
+        );
+        // Stacked segments span the width (expandedInsets would stretch the
+        // vertical axis instead, which a scrolling feed cannot give).
+        return stacked
+            ? SizedBox(width: box.maxWidth, child: toggle)
+            : toggle;
+      },
+    );
+  }
+}
+
 class FeedPage extends StatefulWidget {
   const FeedPage({super.key, this.clanId});
   final String? clanId;
@@ -147,15 +220,9 @@ class _FeedTimelineState extends State<FeedTimeline> {
                     ),
                     const SizedBox(height: 12),
                     if (widget.onFollowing != null) ...[
-                      SegmentedButton<bool>(
-                        key: const Key('feed-view'),
-                        showSelectedIcon: false,
-                        segments: const [
-                          ButtonSegment(value: false, label: Text('Everyone')),
-                          ButtonSegment(value: true, label: Text('Following')),
-                        ],
-                        selected: {widget.following},
-                        onSelectionChanged: (v) => widget.onFollowing!(v.first),
+                      FeedViewToggle(
+                        following: widget.following,
+                        onChanged: widget.onFollowing!,
                       ),
                       const SizedBox(height: 12),
                     ],

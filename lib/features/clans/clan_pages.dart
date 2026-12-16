@@ -104,37 +104,42 @@ class _ClansPageState extends State<ClansPage> {
           ],
         ),
       ),
-      // The shortcut block grows in (no jump) when membership arrives; it is empty
-      // for non-members, while loading and on error, so it takes no space then.
-      AnimatedSize(
-        duration: MediaQuery.disableAnimationsOf(c)
-            ? Duration.zero
-            : const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
-        alignment: Alignment.topCenter,
-        child: mine.isMember
-            ? Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      "You're already in a clan.",
-                      textAlign: TextAlign.end,
-                      style: Theme.of(c).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 6),
-                    _YourClanShortcut(
-                      mine,
-                      onTap: () => _open(c, '/clans/${mine.id}', recheck: true),
-                    ),
-                  ],
-                ),
-              )
-            : const SizedBox(width: double.infinity),
-      ),
       Expanded(
         child: CollectionView(
+          // A11Y-FINAL (V2): the shortcut scrolls with the directory, so with
+          // large text a long name can wrap in full instead of overflowing the
+          // fixed area above the list. Shown while loading, empty or searching.
+          header:
+              // The shortcut block grows in (no jump) when membership arrives; it is empty
+              // for non-members, while loading and on error, so it takes no space then.
+              AnimatedSize(
+                duration: MediaQuery.disableAnimationsOf(c)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 200),
+                curve: Curves.easeOut,
+                alignment: Alignment.topCenter,
+                child: mine.isMember
+                    ? Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              "You're already in a clan.",
+                              textAlign: TextAlign.end,
+                              style: Theme.of(c).textTheme.bodySmall,
+                            ),
+                            const SizedBox(height: 6),
+                            _YourClanShortcut(
+                              mine,
+                              onTap: () =>
+                                  _open(c, '/clans/${mine.id}', recheck: true),
+                            ),
+                          ],
+                        ),
+                      )
+                    : const SizedBox(width: double.infinity),
+              ),
           key: ValueKey(q),
           path: 'clans',
           emptyAsset: 'no-clan-found',
@@ -230,10 +235,15 @@ class _YourClanShortcut extends StatelessWidget {
               fontWeight: FontWeight.w700,
             ),
           ),
+          // A11Y-FINAL (V2): at normal text sizes a very long name is still
+          // clamped to two lines; once the text is enlarged the full name and
+          // title wrap and the card grows, rather than being cut to "…".
           subtitle: Text(
             detail,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+            maxLines: MediaQuery.textScalerOf(c).scale(1) > 1 ? null : 2,
+            overflow: MediaQuery.textScalerOf(c).scale(1) > 1
+                ? TextOverflow.visible
+                : TextOverflow.ellipsis,
             style: const TextStyle(fontWeight: FontWeight.bold),
           ),
           trailing: const Icon(Icons.chevron_right),
@@ -253,15 +263,21 @@ class ClanPage extends StatelessWidget {
     builder: (d, clan, refresh) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        clan.text('logo').isEmpty
-            ? const SizedBox(height: 160, child: WolfLandscape())
-            : BrandImage(clan.text('logo'), height: 160),
+        // A11Y-FINAL (V3): the banner is decorative (the clan's name is the
+        // heading just below). Unlabelled, its image role merged into the
+        // name/description group, which TalkBack then read as one large image.
+        ExcludeSemantics(
+          child: clan.text('logo').isEmpty
+              ? const SizedBox(height: 160, child: WolfLandscape())
+              : BrandImage(clan.text('logo'), height: 160),
+        ),
         const SizedBox(height: 16),
         PageHeading(
           clan.text('name'),
           '${clan.number('memberCount')} members · ${clan.text('country')}',
         ),
-        Text(clan.text('description')),
+        // A11Y-FINAL (V3): its own node, read after the name and member count.
+        Semantics(container: true, child: Text(clan.text('description'))),
         const SizedBox(height: 16),
         if (clan.text('clanRules').isNotEmpty)
           Card(
