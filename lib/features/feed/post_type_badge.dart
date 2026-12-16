@@ -26,10 +26,29 @@ class PostTypeBadge extends StatelessWidget {
       'help' => dark ? (Color(0xFF8E51FF).withValues(alpha: .2), Color(0xFFEDE9FE), Color(0xFFC4B4FF).withValues(alpha: .25)) : (Color(0xFFEDE9FE), Color(0xFF2F0D68), Color(0xFFDDD6FF).withValues(alpha: .9)),
       _ => (Theme.of(context).colorScheme.primary.withValues(alpha: .1), Theme.of(context).colorScheme.primary, Theme.of(context).colorScheme.primary.withValues(alpha: .2)),
     };
+    final label = postTypeDisplayLabel(type);
+    final style = TextStyle(color: foreground, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .25);
+    final scaler = MediaQuery.textScalerOf(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(6), border: Border.all(color: border)),
-      child: Text(postTypeDisplayLabel(type), style: TextStyle(color: foreground, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .25)),
+      // TAG-1: at enlarged text the label wraps only between words, and a
+      // single word wider than the whole line shrinks to fit rather than
+      // breaking mid-word. Normal size keeps the original single Text.
+      child: scaler.scale(12) <= 12
+          ? Text(label, style: style)
+          : Semantics(
+              label: label,
+              child: ExcludeSemantics(
+                child: Wrap(
+                  spacing: scaler.scale(3.5),
+                  children: [
+                    for (final word in label.split(' '))
+                      FittedBox(fit: BoxFit.scaleDown, child: Text(word, style: style, maxLines: 1, softWrap: false)),
+                  ],
+                ),
+              ),
+            ),
     );
   }
 }

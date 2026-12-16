@@ -706,35 +706,45 @@ class _PostCardState extends State<PostCard> {
                           ),
                         ),
                         const SizedBox(height: 3),
-                        Row(
+                        // TAG-1: a Wrap, not a Row, so when the line is too
+                        // narrow the category badge moves whole onto the next
+                        // line instead of being squeezed until its label breaks
+                        // mid-word. When it fits, it is the same single line.
+                        Wrap(
+                          key: const ValueKey('post-meta'),
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          runSpacing: 4,
                           children: [
-                            Flexible(
-                              child: Text(
-                                relativePostTime(post.text('createdAt')),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: scheme.onSurfaceVariant,
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    relativePostTime(post.text('createdAt')),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
                                 ),
-                              ),
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 5),
+                                  child: Text('·'),
+                                ),
+                                Icon(
+                                  post.text('visibility') == 'private'
+                                      ? Icons.lock_outline_rounded
+                                      : post.text('visibility') == 'clan'
+                                      ? Icons.groups_outlined
+                                      : Icons.public_rounded,
+                                  size: 12,
+                                  color: scheme.onSurfaceVariant,
+                                  semanticLabel: postVisibilityLabel(post.text('visibility')),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
                             ),
-                            const Padding(
-                              padding: EdgeInsets.symmetric(horizontal: 5),
-                              child: Text('·'),
-                            ),
-                            Icon(
-                              post.text('visibility') == 'private'
-                                  ? Icons.lock_outline_rounded
-                                  : post.text('visibility') == 'clan'
-                                  ? Icons.groups_outlined
-                                  : Icons.public_rounded,
-                              size: 12,
-                              color: scheme.onSurfaceVariant,
-                              semanticLabel: postVisibilityLabel(post.text('visibility')),
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: PostTypeBadge(post.text('type', 'general')),
-                            ),
+                            PostTypeBadge(post.text('type', 'general')),
                           ],
                         ),
                       ],
