@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -622,6 +623,22 @@ class ShellTitle extends StatelessWidget {
   }
 }
 
+/// A11Y-FINAL (R1): how the bottom bar draws its labels at the user's text
+/// size: one font size for every label (before text scaling), each label's
+/// lines, and the tab widths.
+@immutable
+class NavLabelFit {
+  const NavLabelFit({
+    required this.fontSize,
+    required this.lines,
+    required this.slots,
+  });
+  final double fontSize;
+  final List<List<String>> lines;
+  final List<double> slots;
+  int get maxLines => lines.fold(1, (m, l) => math.max(m, l.length));
+}
+
 class SocialBottomBar extends StatelessWidget {
   const SocialBottomBar({
     super.key,
@@ -675,22 +692,28 @@ class SocialBottomBar extends StatelessWidget {
             ],
           ),
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-          child: SizedBox(
-            height: _trackHeight,
-            child: LayoutBuilder(
-              builder: (c, constraints) {
-                // UX-4 Batch C: each label keeps its full word. Tabs are equal while
-                // every label fits; otherwise a tab gets the width its label needs.
-                final textScaler = MediaQuery.textScalerOf(c);
-                final slots = slotWidths([
-                  for (final d in AppShell.destinations)
-                    labelSlotWidth(d.$2, labelStyle, textScaler),
-                ], constraints.maxWidth);
-                var pillLeft = 0.0;
-                for (var i = 0; i < selectedIndex; i++) {
-                  pillLeft += slots[i];
-                }
-                return Stack(
+          child: LayoutBuilder(
+            builder: (c, constraints) {
+              // UX-4 Batch C: each label keeps its full word. Tabs are equal while
+              // every label fits; otherwise a tab gets the width its label needs.
+              // A11Y-FINAL (R1): with large text a long label breaks onto two
+              // lines, then the labels ease down together to the floor, and the
+              // track grows to hold them (see [fitLabels]).
+              final textScaler = MediaQuery.textScalerOf(c);
+              final fit = fitLabels(
+                [for (final d in AppShell.destinations) d.$2],
+                labelStyle,
+                textScaler,
+                constraints.maxWidth,
+              );
+              final slots = fit.slots;
+              var pillLeft = 0.0;
+              for (var i = 0; i < selectedIndex; i++) {
+                pillLeft += slots[i];
+              }
+              return SizedBox(
+                height: trackHeightFor(fit, textScaler),
+                child: Stack(
                   fit: StackFit.expand,
                   children: [
                     // One pill that slides across the whole bar, instead of five
@@ -735,6 +758,9 @@ class SocialBottomBar extends StatelessWidget {
                                 role: SemanticsRole.tab,
                                 button: true,
                                 selected: selected,
+                                // The whole name, even when it is drawn on two
+                                // lines ("Gather-" / "ings") or cut short.
+                                label: item.$2,
                                 hint: MaterialLocalizations.of(
                                   c,
                                 ).tabLabel(tabIndex: i + 1, tabCount: count),
@@ -783,10 +809,20 @@ class SocialBottomBar extends StatelessWidget {
                                                   ? scheme.primary
                                                   : scheme.onSurfaceVariant,
                                             ),
-                                            child: Text(
-                                              item.$2,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
+                                            child: ExcludeSemantics(
+                                              child: Text(
+                                                fit.lines[i].join('\n'),
+                                                // Applied at once, not cross-faded: a
+                                                // text-size change must never pass
+                                                // through sizes the track was not
+                                                // measured for.
+                                                style: TextStyle(
+                                                  fontSize: fit.fontSize,
+                                                ),
+                                                maxLines: fit.lines[i].length,
+                                                textAlign: TextAlign.center,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
                                             ),
                                           ),
                                         ],
@@ -801,9 +837,9 @@ class SocialBottomBar extends StatelessWidget {
                       ),
                     ),
                   ],
-                );
-              },
-            ),
+                ),
+              );
+            },
           ),
         ),
       ),
@@ -830,6 +866,78 @@ class SocialBottomBar extends StatelessWidget {
     final width = painter.width;
     painter.dispose();
     return width + 10;
+  }
+
+  /// Where a label may break onto a second line, as a hyphenated word. Only
+  /// labels too long for a narrow tab need one.
+  static const Map<String, List<String>> labelBreaks = {
+    'Gatherings': ['Gather-', 'ings'],
+  };
+
+  /// The narrowest a tab may be: a 48 dp touch target.
+  static const double minTabWidth = 48;
+
+  /// Labels never ease below this rendered size; past it they ellipsise (the
+  /// full name stays in the tab's semantics and tooltip).
+  static const double minEffectiveLabelSize = 14;
+
+  /// A11Y-FINAL (R1): in order of preference,
+  /// 1. every label whole on one line at the user's size (unchanged behaviour);
+  /// 2. long labels on two lines ([labelBreaks]), still at the user's size;
+  /// 3. then all labels eased down together, only as far as they must and never
+  ///    below [minEffectiveLabelSize] as rendered;
+  /// 4. past that floor, equal tabs and an ellipsis, as before.
+  @visibleForTesting
+  static NavLabelFit fitLabels(
+    List<String> labels,
+    TextStyle style,
+    TextScaler textScaler,
+    double total,
+  ) {
+    // Every tab keeps at least a 48 dp touch target, however short its label.
+    double need(List<String> lines, double size) => lines
+        .map(
+          (l) => labelSlotWidth(l, style.copyWith(fontSize: size), textScaler),
+        )
+        .fold(minTabWidth, math.max);
+    bool fits(List<double> needs) => needs.fold(0.0, (a, b) => a + b) <= total;
+
+    final base = style.fontSize ?? 12;
+    final single = [
+      for (final l in labels) [l],
+    ];
+    var needs = [for (final l in single) need(l, base)];
+    if (fits(needs)) {
+      return NavLabelFit(
+        fontSize: base,
+        lines: single,
+        slots: slotWidths(needs, total),
+      );
+    }
+    final broken = [
+      for (final l in labels) labelBreaks[l] ?? [l],
+    ];
+    var size = base;
+    while (true) {
+      needs = [for (final l in broken) need(l, size)];
+      if (fits(needs) || textScaler.scale(size - .25) < minEffectiveLabelSize) {
+        return NavLabelFit(
+          fontSize: size,
+          lines: broken,
+          slots: slotWidths(needs, total),
+        );
+      }
+      size -= .25;
+    }
+  }
+
+  /// The track holds the icon, the gap and every label line; never shorter
+  /// than the usual track, so normal text sizes look exactly as before.
+  @visibleForTesting
+  static double trackHeightFor(NavLabelFit fit, TextScaler textScaler) {
+    final line = textScaler.scale(fit.fontSize) * 1.1;
+    final content = 23 + 4 + fit.maxLines * line + 2;
+    return math.max(_trackHeight, content.ceilToDouble());
   }
 
   /// Splits [total] between tabs. Equal while every tab's [needs] fits its

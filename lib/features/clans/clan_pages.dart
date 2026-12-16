@@ -70,6 +70,9 @@ class _ClansPageState extends State<ClansPage> {
               child: TextField(
                 decoration: const InputDecoration(
                   hintText: 'Search clans',
+                  // A11Y-FINAL (R4): with large text the hint wraps rather than
+                  // being cut to "Search cl…".
+                  hintMaxLines: 2,
                   prefixIcon: Icon(Icons.search),
                 ),
                 onSubmitted: (v) => setState(() => q = v.trim()),
@@ -142,10 +145,14 @@ class _ClansPageState extends State<ClansPage> {
           builder: (d, clan, r) => Card(
             child: ListTile(
               contentPadding: const EdgeInsets.all(16),
-              leading: MemberAvatar({
-                'avatar': clan.text('logo'),
-                'fullName': clan.text('name'),
-              }),
+              // A11Y-FINAL (R3): the avatar's initial letter is decoration; the
+              // card is announced by the clan's name first, not "O, Open Pack".
+              leading: ExcludeSemantics(
+                child: MemberAvatar({
+                  'avatar': clan.text('logo'),
+                  'fullName': clan.text('name'),
+                }),
+              ),
               title: Text(
                 clan.text('name'),
                 style: const TextStyle(fontWeight: FontWeight.bold),

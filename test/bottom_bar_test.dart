@@ -52,7 +52,15 @@ void main() {
     await mount(tester, onSelect: (_) {});
     for (final d in AppShell.destinations) {
       expect(find.byKey(ValueKey('tab-${d.$1}')), findsOneWidget);
-      expect(find.text(d.$2), findsOneWidget);
+      // A11Y-FINAL: the label is drawn whole; a long one may break onto two
+      // lines as a hyphenated word ("Gather-" / "ings"), never cut short.
+      final label = tester.widget<Text>(
+        find.descendant(
+          of: find.byKey(ValueKey('tab-${d.$1}')),
+          matching: find.byType(Text),
+        ),
+      );
+      expect(label.data!.replaceAll('-\n', ''), d.$2);
     }
     // Material icons, as before: the unselected variant on every tab except
     // whichever is active.
