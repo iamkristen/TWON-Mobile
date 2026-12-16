@@ -1,4 +1,5 @@
 import '../core/post_media.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
@@ -59,6 +60,18 @@ Future<bool> confirm(BuildContext context, String title, String message) =>
       ),
     ).then((value) => value ?? false);
 
+/// MX-1a: an absolute http(s) link that [BrandImage] shows as an image (not
+/// empty, a video, another file, or a private post-media link).
+bool isDisplayableImageUrl(String url) {
+  final uri = Uri.tryParse(url);
+  return uri != null &&
+      (uri.scheme == 'https' || uri.scheme == 'http') &&
+      uri.host.isNotEmpty &&
+      !isVideoMedia(url) &&
+      !isNonImageMedia(url) &&
+      !isPrivatePostMediaLink(url);
+}
+
 class BrandImage extends StatelessWidget {
   const BrandImage(
     this.url, {
@@ -66,15 +79,48 @@ class BrandImage extends StatelessWidget {
     this.height = 190,
     this.width,
     this.fit = BoxFit.cover,
+    this.onImageResult,
   });
   final String url;
   final double height;
   final double? width;
   final BoxFit fit;
+
+  /// MX-1a: when set, called once after a frame with true when the image
+  /// shown (the sized variant, or the main image it falls back to) has been
+  /// decoded, and false when it cannot be shown: a final load failure, or a
+  /// URL that is not a displayable image (see [isDisplayableImageUrl]), which
+  /// then shows the empty placeholder and is never fetched or played. When
+  /// null (every other caller) the widget is unchanged.
+  final ValueChanged<bool>? onImageResult;
   @override
-  Widget build(BuildContext context) => ClipRRect(
+  Widget build(BuildContext context) {
+    final onResult = onImageResult;
+    if (onResult == null) return _image(context);
+    if (!isDisplayableImageUrl(url)) {
+      return _ImageResultListener(
+        urls: const [],
+        cacheWidth: null,
+        onResult: onResult,
+        child: _image(context, empty: true),
+      );
+    }
+    final sized = _sizedUrl(context);
+    return _ImageResultListener(
+      urls: [sized, if (sized != _src) _src],
+      cacheWidth: decodeWidth(
+        width ?? MediaQuery.maybeOf(context)?.size.width ?? 0,
+        MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1,
+        cover: fit == BoxFit.cover,
+      ),
+      onResult: onResult,
+      child: _image(context),
+    );
+  }
+
+  Widget _image(BuildContext context, {bool empty = false}) => ClipRRect(
     borderRadius: BorderRadius.circular(16),
-    child: url.isEmpty
+    child: empty || url.isEmpty
         ? Container(
             height: height,
             width: width,
@@ -137,6 +183,108 @@ class BrandImage extends StatelessWidget {
             child: const Center(child: Icon(Icons.broken_image_outlined)),
           ),
   );
+}
+
+/// MX-1a: reports whether [BrandImage]'s image decoded. It listens to the same
+/// image (same provider and decode size, so the same cache entry) that
+/// `CachedNetworkImage` shows, trying each URL in order as that widget falls
+/// back, and reports once per set of URLs. A replaced image cancels the old
+/// report, and nothing is reported after disposal. It does not change layout.
+class _ImageResultListener extends StatefulWidget {
+  const _ImageResultListener({
+    required this.urls,
+    required this.cacheWidth,
+    required this.onResult,
+    required this.child,
+  });
+  final List<String> urls;
+  final int? cacheWidth;
+  final ValueChanged<bool> onResult;
+  final Widget child;
+  @override
+  State<_ImageResultListener> createState() => _ImageResultListenerState();
+}
+
+class _ImageResultListenerState extends State<_ImageResultListener> {
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+  var _index = 0;
+  var _generation = 0;
+  var _settled = false;
+  var _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_started) {
+      _started = true;
+      _resolve();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_ImageResultListener old) {
+    super.didUpdateWidget(old);
+    if (!listEquals(old.urls, widget.urls) || old.cacheWidth != widget.cacheWidth) {
+      _stop();
+      _generation++;
+      _index = 0;
+      _settled = false;
+      _resolve();
+    }
+  }
+
+  void _resolve() {
+    final generation = _generation;
+    if (_index >= widget.urls.length) return _finish(generation, false);
+    final provider = ResizeImage.resizeIfNeeded(
+      widget.cacheWidth,
+      null,
+      CachedNetworkImageProvider(widget.urls[_index]),
+    );
+    final listener = ImageStreamListener(
+      (_, _) => _finish(generation, true),
+      onError: (_, _) => _failed(generation),
+    );
+    _stream = provider.resolve(createLocalImageConfiguration(context))
+      ..addListener(listener);
+    _listener = listener;
+  }
+
+  void _failed(int generation) {
+    if (!mounted || generation != _generation || _settled) return;
+    _stop();
+    _index++;
+    _resolve();
+  }
+
+  void _finish(int generation, bool loaded) {
+    if (!mounted || generation != _generation || _settled) return;
+    _settled = true;
+    _stop();
+    // Never during a build: the owner may rebuild in response.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && generation == _generation) widget.onResult(loaded);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _stop() {
+    final listener = _listener;
+    if (listener != null) _stream?.removeListener(listener);
+    _stream = null;
+    _listener = null;
+  }
+
+  @override
+  void dispose() {
+    _stop();
+    _generation++;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// Task 14: audio and documents are not loaded inline; a labelled tile opens

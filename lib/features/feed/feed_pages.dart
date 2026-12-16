@@ -13,6 +13,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:visibility_detector/visibility_detector.dart';
+import '../../core/ad_tracking.dart';
 import '../../core/models.dart';
 import '../../core/env_config.dart';
 import '../../core/collection_cubit.dart';
@@ -2985,70 +2986,133 @@ class _CommentsPaneState extends State<CommentsPane> {
 }
 
 class SponsoredSlot extends StatefulWidget {
-  const SponsoredSlot({super.key});
+  const SponsoredSlot({super.key, @visibleForTesting this.creativeBuilder});
+
+  /// MX-1a test seam: builds the creative and reports whether it can be shown.
+  /// Defaults to [BrandImage] with its image-result callback.
+  final Widget Function(
+    BuildContext context,
+    String imageUrl,
+    ValueChanged<bool> onResult,
+  )?
+  creativeBuilder;
   @override
   State<SponsoredSlot> createState() => _SponsoredSlotState();
 }
 
-class _SponsoredSlotState extends State<SponsoredSlot> {
+/// MX-1a: the creative's state. Only a [ready] creative can count an
+/// impression or take a click; a [failed] one is hidden.
+enum _Creative { loading, ready, failed }
+
+class _SponsoredSlotState extends State<SponsoredSlot>
+    with WidgetsBindingObserver {
   Json? ad;
+  bool requested = false;
+  _Creative creative = _Creative.loading;
   Timer? timer;
-  bool tracked = false;
   bool visible = false;
+  bool foreground = true;
+
+  @override
+  void initState() {
+    super.initState();
+    final state = WidgetsBinding.instance.lifecycleState;
+    foreground = state == null || state == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (ad == null) {
-      repository(context)
-          .request('ads/delivery', query: {'placement': 'feed'})
-          .then((v) {
-            if (mounted && asRows(v).isNotEmpty) {
-              setState(() => ad = asRows(v).first);
-            }
-          })
-          .catchError((_) {
-            return;
+    if (requested) return;
+    requested = true; // One delivery request per slot.
+    repository(context)
+        .request('ads/delivery', query: {'placement': 'feed'})
+        .then((v) {
+          final rows = asRows(v);
+          if (!mounted || rows.isEmpty) return;
+          setState(() {
+            ad = rows.first;
+            creative = isDisplayableImageUrl(_imageUrl)
+                ? _Creative.loading
+                : _Creative.failed;
           });
-    }
+        })
+        .catchError((_) {
+          return;
+        });
   }
 
-  Future<void> track(String event) async {
-    try {
-      await repository(context).request(
-        'ads/track',
-        method: 'POST',
-        body: {
-          'creativeId': entityId(ad),
-          'placement': 'feed',
-          'deliveryToken': ad?['deliveryToken'],
-          'event': event,
-        },
-      );
-      if (event == 'impression') tracked = true;
-    } catch (_) {
-      /* Never block the feed on ad tracking. */
-    }
+  String get _imageUrl => ad?['imageUrl']?.toString() ?? '';
+  String get _token => ad?['deliveryToken']?.toString() ?? '';
+
+  /// MX-1a: an impression counts only for a decoded creative that is at
+  /// least half visible, with the app in the foreground, for one continuous
+  /// second, and only once per delivery token.
+  bool get _impressionDue =>
+      creative == _Creative.ready &&
+      visible &&
+      foreground &&
+      _token.isNotEmpty &&
+      !AdEventReporter.instance.isReported(_token, 'impression');
+
+  void _schedule() {
+    timer?.cancel();
+    timer = null;
+    if (!_impressionDue) return;
+    timer = Timer(const Duration(seconds: 1), () {
+      timer = null;
+      if (mounted && _impressionDue) _report('impression');
+    });
+  }
+
+  void _report(String event) {
+    final current = ad;
+    if (current == null || _token.isEmpty) return;
+    // Not awaited: tracking never blocks the feed or the link.
+    unawaited(
+      AdEventReporter.instance.report(
+        repository(context),
+        creativeId: entityId(current),
+        placement: 'feed',
+        deliveryToken: _token,
+        event: event,
+      ),
+    );
+  }
+
+  /// A result for a creative that has since been replaced is ignored.
+  ValueChanged<bool> _onImageResult(String token) => (loaded) {
+    if (!mounted || token != _token || creative != _Creative.loading) return;
+    setState(() => creative = loaded ? _Creative.ready : _Creative.failed);
+    _schedule();
+  };
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    foreground = state == AppLifecycleState.resumed;
+    _schedule(); // Background time never counts; the second restarts.
   }
 
   @override
   void dispose() {
     timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext c) {
-    if (ad == null) return const SizedBox.shrink();
+    if (ad == null || creative == _Creative.failed) {
+      return const SizedBox.shrink();
+    }
+    final onResult = _onImageResult(_token);
+    final ready = creative == _Creative.ready;
     return VisibilityDetector(
-      key: ValueKey('ad:${ad!['deliveryToken']}'),
+      key: ValueKey('ad:$_token'),
       onVisibilityChanged: (info) {
         visible = info.visibleFraction >= .5;
-        timer?.cancel();
-        if (visible && !tracked) {
-          timer = Timer(const Duration(seconds: 1), () {
-            if (mounted && visible && !tracked) track('impression');
-          });
-        }
+        _schedule();
       },
       child: Card(
         child: Padding(
@@ -3058,10 +3122,12 @@ class _SponsoredSlotState extends State<SponsoredSlot> {
             children: [
               Text('Sponsored · ${ad!['advertiserName']}'),
               const SizedBox(height: 10),
-              BrandImage(
-                ad!['imageUrl']?.toString() ?? '',
-                width: double.infinity,
-              ),
+              widget.creativeBuilder?.call(c, _imageUrl, onResult) ??
+                  BrandImage(
+                    _imageUrl,
+                    width: double.infinity,
+                    onImageResult: onResult,
+                  ),
               Text(
                 ad!['headline']?.toString() ?? '',
                 style: Theme.of(c).textTheme.titleLarge,
@@ -3069,8 +3135,11 @@ class _SponsoredSlotState extends State<SponsoredSlot> {
               Text(ad!['body']?.toString() ?? ''),
               ActionButton(
                 label: ad!['cta']?.toString() ?? 'Learn more',
+                // MX-1a: no click on a creative that has not been shown.
+                enabled: ready,
                 action: () async {
-                  await track('click');
+                  if (creative != _Creative.ready) return;
+                  _report('click');
                   await openUrl(ad!['destinationUrl']?.toString() ?? '');
                 },
               ),
