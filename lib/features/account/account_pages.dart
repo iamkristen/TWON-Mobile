@@ -407,6 +407,7 @@ class ProfileEditor extends StatelessWidget {
       FieldSpec(
         'country',
         'Country',
+        kind: FieldKind.country,
         required: false,
         initial: initial['country'],
       ),

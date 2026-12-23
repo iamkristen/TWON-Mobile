@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import '../core/models.dart';
 import '../core/collection_cubit.dart';
 import 'widgets.dart';
+import 'country_picker.dart';
 
 enum FieldKind {
   text,
@@ -21,6 +22,9 @@ enum FieldKind {
   image,
   images,
   files,
+
+  /// Searchable country list; the value is the country name as plain text.
+  country,
 }
 
 class FieldSpec {
@@ -404,6 +408,7 @@ class _FeatureFormState extends State<FeatureForm> {
         ),
       );
     }
+    if (f.kind == FieldKind.country) return _countryField(f, busy, label);
     final date = f.kind == FieldKind.date, time = f.kind == FieldKind.time;
     return TextFormField(
       controller: controllers[f.key],
@@ -480,6 +485,53 @@ class _FeatureFormState extends State<FeatureForm> {
               }
             }
           : null,
+    );
+  }
+
+  /// Read-only field that opens the searchable country sheet. A saved value
+  /// that isn't in the list is kept as it is (and explained) until a country
+  /// is chosen; submit trims it like any text field.
+  Widget _countryField(FieldSpec f, bool busy, String label) {
+    final controller = controllers[f.key]!;
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: controller,
+      builder: (context, value, _) {
+        final text = value.text;
+        final legacy = text.trim().isNotEmpty && !isListedCountryName(text);
+        return Semantics(
+          onTapHint: 'choose a country',
+          child: TextFormField(
+            controller: controller,
+            readOnly: true,
+            enabled: !busy,
+            decoration: InputDecoration(
+              labelText: label,
+              hintText: 'Choose a country',
+              helperText: legacy
+                  ? 'Saved as “$text”, which isn’t in the country list. It stays as it is until you choose a country.'
+                  : f.hint,
+              helperMaxLines: 3,
+              suffixIcon: !f.required && text.isNotEmpty
+                  ? IconButton(
+                      tooltip: 'Clear ${f.label.toLowerCase()}',
+                      icon: const Icon(Icons.close),
+                      onPressed: busy ? null : controller.clear,
+                    )
+                  : const Icon(Icons.expand_more),
+            ),
+            validator: (v) => f.required && (v ?? '').trim().isEmpty
+                ? 'Choose a country.'
+                : null,
+            onTap: () async {
+              final country = await showCountryPicker(
+                context,
+                selected: controller.text,
+              );
+              if (mounted && country != null) controller.text = country.name;
+            },
+          ),
+        );
+      },
     );
   }
 }

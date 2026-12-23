@@ -358,7 +358,15 @@ void main() {
       await fill('Clan name', 'New Pack');
       await fill('Handle', 'new_pack');
       await fill('About this clan', 'A synthetic test clan.');
-      await fill('Country', 'NP');
+      // Country is a searchable sheet now: open, search, choose.
+      final country = find.widgetWithText(TextFormField, 'Country');
+      await tester.ensureVisible(country);
+      await tester.tap(country);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('country-search')), 'np');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('country-NP')));
+      await tester.pumpAndSettle();
       await fill('City', 'Pokhara');
       created = true; // what the server will answer from now on
       final save = find.widgetWithText(FilledButton, 'Save');
@@ -366,6 +374,7 @@ void main() {
       await tester.tap(save);
       await tester.pumpAndSettle();
       expect(h.created?['name'], 'New Pack');
+      expect(h.created?['country'], 'Nepal');
       expect(
         find.byType(ClanEditor),
         findsNothing,

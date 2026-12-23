@@ -499,7 +499,12 @@ class ClanEditor extends StatelessWidget {
           kind: FieldKind.multiline,
           required: false,
         ),
-        FieldSpec('country', 'Country', initial: initial?['country']),
+        FieldSpec(
+          'country',
+          'Country',
+          kind: FieldKind.country,
+          initial: initial?['country'],
+        ),
         FieldSpec('cityId', 'City', initial: initial?['cityId']),
         FieldSpec(
           'logo',
