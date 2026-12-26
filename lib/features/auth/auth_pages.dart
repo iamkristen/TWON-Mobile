@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/models.dart';
 import '../../shared/forms.dart';
 import '../../shared/widgets.dart';
+import '../../shared/brand_logo.dart';
 import 'auth_cubit.dart';
 
 class AuthPage extends StatelessWidget {
@@ -115,9 +116,18 @@ class AuthPage extends StatelessWidget {
                   title = 'Cancel deletion request';
                   description =
                       'Verify your credentials to cancel the pending request.';
-                  fields.addAll(const [
-                    FieldSpec('email', 'Email', kind: FieldKind.email),
-                    FieldSpec('password', 'Password', kind: FieldKind.password),
+                  fields.addAll([
+                    FieldSpec(
+                      'email',
+                      'Email',
+                      kind: FieldKind.email,
+                      initial: email,
+                    ),
+                    const FieldSpec(
+                      'password',
+                      'Password',
+                      kind: FieldKind.password,
+                    ),
                   ]);
                 default:
                   title = 'Welcome back to the pack.';
@@ -136,6 +146,18 @@ class AuthPage extends StatelessWidget {
                       child: Text(
                         state.error!,
                         style: TextStyle(color: Theme.of(c).colorScheme.error),
+                      ),
+                    ),
+                  // As on the web: a pending deletion blocks sign-in until it
+                  // is cancelled with the account's credentials.
+                  if (mode == 'login' && state.deletionPendingEmail != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+                      child: OutlinedButton(
+                        onPressed: () => c.go(
+                          '/auth/cancel-deletion?email=${Uri.encodeComponent(state.deletionPendingEmail!)}',
+                        ),
+                        child: const Text('Cancel deletion request'),
                       ),
                     ),
                   FeatureForm(
@@ -170,6 +192,9 @@ class AuthPage extends StatelessWidget {
                             '/auth/verify?email=${Uri.encodeComponent(v['email'])}',
                           );
                         } else {
+                          if (mode == 'cancel-deletion') {
+                            auth.clearDeletionPending();
+                          }
                           notice(
                             c,
                             mode == 'forgot'
@@ -252,10 +277,11 @@ class _AuthCard extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Image.asset(
-                    'assets/branding/logo.png',
-                    height: 64,
-                    semanticLabel: 'TWON',
+                  const Center(
+                    child: BrandLogo(
+                      size: 72,
+                      semanticLabel: 'The Wolves of Nepal',
+                    ),
                   ),
                   const SizedBox(height: 24),
                   ...children,

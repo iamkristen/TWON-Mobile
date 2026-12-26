@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:twon_mobile/features/account/settings_pages.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:twon_mobile/app.dart';
 import 'package:twon_mobile/core/api.dart';
@@ -318,6 +319,9 @@ void main() {
       expect(settings.dx, greaterThan(notifications.dx));
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -650));
       await tester.pumpAndSettle();
+      // Reading on hides the floating dock; a short scroll back brings it in.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 60));
+      await tester.pumpAndSettle();
       final scrollable = find
           .descendant(
             of: find.byType(FeedTimeline),
@@ -336,7 +340,7 @@ void main() {
       );
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
-      expect(find.text('Notifications & privacy'), findsOneWidget);
+      expect(find.text('Edit profile'), findsOneWidget);
       await h.close(tester);
     },
   );
@@ -415,6 +419,17 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
+      expect(find.text('Account'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Appearance'),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byType(SettingsPage),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
       expect(find.text('Appearance'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await h.close(tester);
@@ -607,7 +622,7 @@ void main() {
   );
 
   testWidgets(
-    'profile has wolf identity, real stats and a working posts route on a narrow phone',
+    'profile has wolf identity, real stats and embedded posts on a narrow phone',
     (tester) async {
       final h = Harness(
         fixtures: {
@@ -636,8 +651,10 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = 1.8;
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      // The member's posts are embedded under a Posts heading (no separate row).
+      expect(find.text('My posts'), findsNothing);
       await tester.scrollUntilVisible(
-        find.text('My posts'),
+        find.text('Posts'),
         250,
         scrollable: find
             .descendant(
@@ -646,10 +663,6 @@ void main() {
             )
             .first,
       );
-      await tester.ensureVisible(find.text('My posts'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('My posts'));
-      await tester.pumpAndSettle();
       expect(h.calls.any((r) => r.path == 'posts/author/viewer'), isTrue);
       expect(tester.takeException(), isNull);
       await h.close(tester);

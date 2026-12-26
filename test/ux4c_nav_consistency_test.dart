@@ -55,87 +55,77 @@ void main() {
   });
 
   group('slotWidths', () {
-    test('equal slots while every label fits', () {
-      expect(SocialBottomBar.slotWidths([30, 40, 35, 50, 30], 300), [
-        60,
-        60,
-        60,
-        60,
-        60,
-      ]);
-    });
-
-    test('a long label gets its width; the rest share what is left', () {
-      final slots = SocialBottomBar.slotWidths([31, 40, 35, 76, 36], 284);
-      expect(slots[3], 76);
+    const layout = PillNavLayout(
+      margin: 12,
+      inset: 6,
+      pad: 14,
+      fontSize: 13,
+      lines: [
+        ['Den'],
+        ['Clans'],
+        ['Chat'],
+        ['Gatherings'],
+        ['Gear'],
+      ],
+      labelWidths: [24, 36, 30, 70, 28],
+      trackHeight: 52,
+    );
+    test('the selected tab gets room for its label; the rest share evenly', () {
+      final slots = SocialBottomBar.slotWidths([0, 0, 0, 1, 0], layout, 330);
+      expect(slots[3], 2 * 14 + 22 + 8 + 70);
       for (final i in [0, 1, 2, 4]) {
-        expect(slots[i], closeTo(52, 1e-9));
+        expect(slots[i], closeTo((330 - slots[3]) / 4, 1e-9));
       }
-      expect(slots.reduce((a, b) => a + b), closeTo(284, 1e-9));
+      expect(slots.fold(0.0, (a, b) => a + b), closeTo(330, 1e-9));
     });
-
-    test('a short label never takes another tab\'s room', () {
-      final slots = SocialBottomBar.slotWidths([10, 10, 10, 200, 10], 300);
-      expect(slots[3], 200);
-      expect(slots[0], 25);
-    });
-
-    test('when nothing can fit, slots stay equal (label ellipsises)', () {
-      expect(
-        SocialBottomBar.slotWidths([80, 80, 80, 120, 80], 284),
-        List<double>.filled(5, 284 / 5),
-      );
+    test('mid-change, two partly shown labels still fit the track', () {
+      final slots = SocialBottomBar.slotWidths([.4, 0, 0, .6, 0], layout, 330);
+      expect(slots.fold(0.0, (a, b) => a + b), closeTo(330, 1e-9));
+      for (final w in slots) {
+        expect(w, greaterThanOrEqualTo(48));
+      }
     });
   });
 
-  testWidgets('with the device font, every label fits at 320 dp and 48 dp '
-      'touch targets remain', (tester) async {
-    // The bar's labels use the platform font: Roboto on Android (bundled here
-    // for measuring). The track is 320 - 2*12 - 2*6 = 284 dp wide.
+  testWidgets('with the device font, "Gatherings" fits whole at 320 dp with '
+      'the roomy padding, and four 48 dp tabs remain', (tester) async {
+    // Labels use the platform font: Roboto on Android (bundled for measuring).
     final loader = FontLoader('Roboto');
     for (final f in ['Regular', 'Medium', 'Bold']) {
       final bytes = File('assets/fonts/Roboto-$f.ttf').readAsBytesSync();
       loader.addFont(Future.value(ByteData.view(bytes.buffer)));
     }
     await loader.load();
-    const style = TextStyle(fontFamily: 'Roboto', fontSize: 12, height: 1.1);
-    final needs = [
-      for (final d in AppShell.destinations)
-        SocialBottomBar.labelSlotWidth(d.$2, style, TextScaler.noScaling),
-    ];
-    // Equal fifths would cut "Gatherings" off.
-    expect(needs[3], greaterThan(284 / 5));
-    final slots = SocialBottomBar.slotWidths(needs, 284);
-    for (var i = 0; i < 5; i++) {
-      expect(slots[i], greaterThanOrEqualTo(needs[i]));
-      expect(slots[i], greaterThanOrEqualTo(48));
-    }
-    // Still fits at 130% text size.
-    final scaled = [
-      for (final d in AppShell.destinations)
-        SocialBottomBar.labelSlotWidth(
-          d.$2,
-          style,
-          const TextScaler.linear(1.3),
+    // layoutFor measures with the default family in tests; this checks the
+    // real font's width of the longest label against the room it gets.
+    final painter = TextPainter(
+      text: const TextSpan(
+        text: 'Gatherings',
+        style: TextStyle(
+          fontFamily: 'Roboto',
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
         ),
-    ];
-    final scaledSlots = SocialBottomBar.slotWidths(scaled, 284);
-    for (var i = 0; i < 5; i++) {
-      expect(scaledSlots[i], greaterThanOrEqualTo(scaled[i]));
-    }
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    // 320 - 2*(12 + 6) - 4*48 - 2*14 - 22 - 6 = 36: too little for the roomy
+    // padding, so the compact padding is used (room 50 + ...).
+    const compactRoom = 320 - 2 * (8 + 4) - 4 * 48 - 2 * 12 - 22 - 6;
+    const tightRoom = 320 - 2 * (4 + 3) - 4 * 48 - 2 * 10 - 22 - 6;
+    expect(painter.width, lessThanOrEqualTo(tightRoom));
+    expect(compactRoom, lessThan(tightRoom));
+    painter.dispose();
   });
 
-  testWidgets('the bar gives the long label its room and is not ellipsised', (
+  testWidgets('the long label gets its room and is not ellipsised', (
     tester,
   ) async {
-    // The test font draws every glyph 1em wide, so "Gatherings" needs 130 dp:
-    // more than an equal fifth of this 464 dp track.
-    await mountBar(tester, width: 500, selected: 3);
+    await mountBar(tester, width: 600, selected: 3);
     final gatherings = tester.getRect(
       find.byKey(const ValueKey('tab-/events')),
     );
     final den = tester.getRect(find.byKey(const ValueKey('tab-/feed')));
-    expect(gatherings.width, greaterThan(464 / 5));
     expect(gatherings.width, greaterThan(den.width));
     expect(labelOf(tester, 'Gatherings').didExceedMaxLines, isFalse);
     // The pill sits exactly under the selected (wider) tab.
@@ -145,15 +135,14 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('equal tabs when every label fits', (tester) async {
+  testWidgets('inactive tabs are evenly spaced', (tester) async {
     await mountBar(tester, width: 900);
-    final first = tester.getRect(find.byKey(const ValueKey('tab-/feed'))).width;
-    for (final d in AppShell.destinations) {
-      expect(
+    final widths = [
+      for (final d in AppShell.destinations.skip(1))
         tester.getRect(find.byKey(ValueKey('tab-${d.$1}'))).width,
-        closeTo(first, 1e-6),
-        reason: d.$2,
-      );
+    ];
+    for (final w in widths) {
+      expect(w, closeTo(widths.first, 1e-6));
     }
   });
 

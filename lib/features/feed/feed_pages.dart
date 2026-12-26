@@ -17,6 +17,8 @@ import '../../core/models.dart';
 import '../../core/env_config.dart';
 import '../../core/collection_cubit.dart';
 import '../../core/theme.dart';
+import '../../shared/floating_scroll_header.dart';
+import '../../shared/immersive_nav.dart';
 import '../../shared/widgets.dart';
 import '../../shared/protected_image.dart';
 import '../../core/protected_media.dart';
@@ -31,6 +33,7 @@ import 'post_drafts.dart';
 import 'post_type_badge.dart';
 import 'comment_gif_picker.dart';
 import 'feed_shimmer.dart';
+import '../clans/clan_attribution.dart';
 
 const postTypes = ['general', 'housing', 'visa', 'fraud', 'scam', 'help'];
 
@@ -201,13 +204,32 @@ class _FeedTimelineState extends State<FeedTimeline> {
     },
     builder: (d, s) {
       final cubit = d.read<CollectionCubit>();
-      return RefreshIndicator(
+      // Den (the home feed in the app shell) is immersive: the shell's top bar
+      // floats in this scroll, hiding while reading on and returning on any
+      // scroll back, and the feed runs behind the floating dock.
+      final immersive = widget.clanId == null ? ImmersiveNav.maybeOf(c) : null;
+      final nav = immersive?.controller;
+      final refresh = RefreshIndicator(
         onRefresh: () => cubit.load(),
+        edgeOffset: immersive == null ? 0 : _topBarHeight,
         child: CustomScrollView(
           key: PageStorageKey('feed:${widget.clanId ?? (widget.following ? 'following' : 'home')}'),
           controller: scroll,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
+            if (immersive != null)
+              ListenableBuilder(
+                listenable: nav!,
+                builder: (c, _) => FloatingScrollHeader(
+                  key: const ValueKey('den-top-bar'),
+                  keepVisible: nav.pinned,
+                  revealRequests: nav.revealRequests,
+                  child: SizedBox(
+                    height: _topBarHeight,
+                    child: immersive.topBar(c),
+                  ),
+                ),
+              ),
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
               sliver: SliverToBoxAdapter(
@@ -278,6 +300,7 @@ class _FeedTimelineState extends State<FeedTimeline> {
                         post: s.items[index],
                         refresh: () => cubit.load(),
                         onChanged: cubit.replace,
+                        showClanAttribution: widget.clanId == null,
                       ),
                       if (widget.clanId == null && index == 5)
                         const SponsoredSlot(),
@@ -286,7 +309,14 @@ class _FeedTimelineState extends State<FeedTimeline> {
                 ),
               ),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              // Clear of the floating dock (its height is in the bottom
+              // padding), so the last post's actions can be reached.
+              padding: EdgeInsets.fromLTRB(
+                16,
+                0,
+                16,
+                24 + MediaQuery.paddingOf(c).bottom,
+              ),
               sliver: SliverToBoxAdapter(
                 child: Column(
                   children: [
@@ -325,9 +355,17 @@ class _FeedTimelineState extends State<FeedTimeline> {
           ],
         ),
       );
+      if (nav == null) return refresh;
+      return NotificationListener<ScrollNotification>(
+        onNotification: nav.onScroll,
+        child: refresh,
+      );
     },
   );
 }
+
+/// The Den top bar's height: the shell's toolbar and its 1 dp divider.
+const double _topBarHeight = kToolbarHeight + 1;
 
 class FeedComposer extends StatelessWidget {
   const FeedComposer({
@@ -482,10 +520,15 @@ class PostCard extends StatefulWidget {
     required this.post,
     required this.refresh,
     this.onChanged,
+    this.showClanAttribution = false,
   });
   final Entity post;
   final VoidCallback refresh;
   final void Function(Entity)? onChanged;
+
+  /// Den: a "Posted in [clan]" row under the header (never for anonymous posts, and not
+  /// inside the clan's own feed, which leaves this off).
+  final bool showClanAttribution;
   @override
   State<PostCard> createState() => _PostCardState();
 }
@@ -511,13 +554,30 @@ class _PostCardState extends State<PostCard> {
 
   /// POST-4E: saved posts are the member's own (nobody else learns of them).
   Future<void> bookmark() async {
+    final engagement = context.read<PostEngagementCubit>();
+    if (engagement.state.busy.contains('bookmark:${post.id}')) return;
+    final saving = !post.flag('bookmarked');
+    final messenger = ScaffoldMessenger.maybeOf(context);
     try {
-      await context.read<PostEngagementCubit>().toggleBookmark(post);
-      if (!mounted) return;
-      widget.onChanged?.call(post);
+      await engagement.toggleBookmark(post);
+      if (mounted) widget.onChanged?.call(post);
       HapticFeedback.selectionClick();
+      // Subtle confirmation of the server-confirmed result (also when the card
+      // has left the Saved list meanwhile).
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          key: const ValueKey('bookmark-confirmation'),
+          duration: const Duration(seconds: 2),
+          content: Text(saving ? 'Post saved' : 'Removed from saved posts'),
+        ));
     } catch (error) {
-      if (mounted) notice(context, error.toString());
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          key: const ValueKey('bookmark-error'),
+          content: Text(bookmarkFailureCopy(error, saving: saving)),
+        ));
     }
   }
 
@@ -666,6 +726,7 @@ class _PostCardState extends State<PostCard> {
     final anonymous = post.flag('isAnonymous');
     final own = entityId(post.data['authorId']) == c.read<AuthCubit>().userId;
     final body = post.text('body');
+    final clanId = widget.showClanAttribution && !anonymous ? entityId(post.data['clanId']).trim() : '';
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       clipBehavior: Clip.antiAlias,
@@ -774,8 +835,9 @@ class _PostCardState extends State<PostCard> {
               ],
             ),
           ),
+          if (clanId.isNotEmpty) ClanAttributionRow(clanId, key: ValueKey('clan-row-$clanId')),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+            padding: EdgeInsets.fromLTRB(16, clanId.isNotEmpty ? 6 : 14, 16, 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -887,7 +949,7 @@ class _PostCardState extends State<PostCard> {
                     child: SocialAction(
                       label: post.flag('bookmarked') ? 'Saved' : 'Save',
                       semanticLabel: post.flag('bookmarked')
-                          ? 'Remove from saved posts'
+                          ? 'Remove saved post'
                           : 'Save post',
                       icon: post.flag('bookmarked')
                           ? Icons.bookmark_rounded
@@ -1032,6 +1094,10 @@ class PostMediaGallery extends StatelessWidget {
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
+      // Without explicit padding a scroll view pads itself with the screen's
+      // safe-area insets; in Den (`extendBody`) that added the status bar and
+      // the floating dock as blank space under the photos.
+      padding: EdgeInsets.zero,
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 2,
         crossAxisSpacing: 4,

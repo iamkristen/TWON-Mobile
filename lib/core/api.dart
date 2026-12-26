@@ -73,6 +73,11 @@ class DioRepository implements AppRepository {
         onError: (error, handler) async {
           final options = error.requestOptions;
           if (error.response?.statusCode == 401 &&
+              // A wrong password on a signed-in form (2FA setup, enable,
+              // disable) is the user's answer, not an expired session:
+              // refreshing would resend it as a second password attempt.
+              asJson(asJson(error.response?.data)['error'])['code'] !=
+                  'INVALID_PASSWORD' &&
               options.extra['authenticated'] != false &&
               options.extra['retried'] != true &&
               session != null) {

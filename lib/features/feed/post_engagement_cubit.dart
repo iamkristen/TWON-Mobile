@@ -20,6 +20,21 @@ class PostEngagementState {
   final Set<String> busy;
 }
 
+/// Clear copy for a failed save or un-save (never the raw transport error).
+String bookmarkFailureCopy(Object error, {required bool saving}) {
+  final status = error is AppFailure ? error.status : null;
+  final code = error is AppFailure ? error.code : '';
+  if (code == 'BOOKMARK_LIMIT') return error.toString();
+  return switch (status) {
+    401 => 'Please sign in again to manage saved posts.',
+    403 || 404 => 'This post is no longer available.',
+    429 => 'Too many actions. Try again in a moment.',
+    _ => saving
+        ? 'Couldn’t save this post. Check your connection and try again.'
+        : 'Couldn’t remove this saved post. Check your connection and try again.',
+  };
+}
+
 /// Shared by feed, profile and detail cards; cleared when the signed-in user changes.
 class PostEngagementCubit extends Cubit<PostEngagementState> {
   PostEngagementCubit(this.api) : super(const PostEngagementState());
@@ -148,8 +163,9 @@ class PostEngagementCubit extends Cubit<PostEngagementState> {
 
   /// POST-4E (D-P17 a): save or un-save a post for this account only. The card
   /// changes at once and one request per post is sent at a time (further taps
-  /// wait). A refused request (4xx: the post is no longer visible, or the list
-  /// is full) restores the saved state; an uncertain one re-reads the post.
+  /// are ignored). A refused request (4xx: the post is no longer visible, or the
+  /// list is full) restores the saved state; an uncertain one re-reads the post
+  /// and keeps whatever the server holds (success if the change was applied).
   Future<void> toggleBookmark(Entity source) async {
     final post = resolve(source);
     final key = 'bookmark:${post.id}';
@@ -167,14 +183,24 @@ class PostEngagementCubit extends Cubit<PostEngagementState> {
       if (isClosed || session != _session) rethrow;
       if (isDefinitiveFailure(error)) {
         _setEngagement(post.id, {'bookmarked': saved});
-      } else {
-        try {
-          await refresh(post.id);
-        } catch (_) {
-          _setEngagement(post.id, {'bookmarked': saved});
-        }
+        rethrow;
       }
-      rethrow;
+      // Uncertain (network, 5xx, 429): ask the server what it holds. Only its
+      // answer counts; without one the confirmed state comes back.
+      bool? held;
+      try {
+        final fresh = Entity(asJson(await api.request('posts/${post.id}')));
+        if (!isClosed && session == _session && fresh.data['bookmarked'] is bool) {
+          accept(fresh);
+          held = fresh.flag('bookmarked');
+        }
+      } catch (_) {
+        /* Unknown: restore below. */
+      }
+      if (isClosed || session != _session) rethrow;
+      if (held == null) _setEngagement(post.id, {'bookmarked': saved});
+      // The change did reach the server: that is a success, not an error.
+      if (held != !saved) rethrow;
     } finally {
       if (!isClosed && session == _session) {
         emit(

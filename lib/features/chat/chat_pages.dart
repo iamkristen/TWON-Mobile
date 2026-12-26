@@ -851,213 +851,243 @@ class _ChatBodyState extends State<ChatBody> with WidgetsBindingObserver {
                 ? const Center(
                     child: MoonPulseLoader(label: 'Loading messages'),
                   )
-                : ListView.builder(
-                    reverse: true,
-                    padding: const EdgeInsets.all(16),
-                    itemCount: s.messages.length + (s.cursor != null ? 1 : 0),
-                    itemBuilder: (d, index) {
-                      if (index == s.messages.length) {
-                        return TextButton(
-                          onPressed: () => bloc.add(ChatLoad(older: true)),
-                          child: const Text('Load earlier messages'),
-                        );
+                : NotificationListener<ScrollNotification>(
+                    // Older history loads ~500 px before the top. The list is reversed, so
+                    // the page joins above the oldest message and nothing on screen moves.
+                    // One request at a time (the bloc drops repeats); none after a failure.
+                    onNotification: (n) {
+                      if (n.metrics.axis == Axis.vertical &&
+                          n.metrics.extentAfter < 500 &&
+                          s.cursor != null &&
+                          !s.loadingOlder &&
+                          s.error == null) {
+                        bloc.add(ChatLoad(older: true));
                       }
-                      final message = s.messages[index];
-                      final own =
-                          entityId(message.data['senderId']) ==
-                          c.read<AuthCubit>().userId;
-                      return Align(
-                        alignment: own
-                            ? Alignment.centerRight
-                            : Alignment.centerLeft,
-                        child: SwipeReply(
-                          enabled: !message.flag('isDeleted'),
-                          onReply: () => startReply(message),
-                          child: GestureDetector(
-                            key: ValueKey('message-bubble-${message.id}'),
-                            onDoubleTap: message.flag('isDeleted')
+                      return false;
+                    },
+                    child: ListView.builder(
+                      reverse: true,
+                      padding: const EdgeInsets.all(16),
+                      itemCount: s.messages.length + (s.cursor != null ? 1 : 0),
+                      itemBuilder: (d, index) {
+                        if (index == s.messages.length) {
+                          return TextButton(
+                            onPressed: s.loadingOlder
                                 ? null
-                                : () => menu(message),
-                            onLongPress: message.flag('isDeleted')
-                                ? null
-                                : () => menu(message),
-                            child: Container(
-                              margin: const EdgeInsets.only(bottom: 12),
-                              padding: const EdgeInsets.all(12),
-                              constraints: BoxConstraints(
-                                maxWidth: MediaQuery.sizeOf(c).width * .82,
-                              ),
-                              decoration: BoxDecoration(
-                                color: own
-                                    ? Theme.of(c).colorScheme.primaryContainer
-                                    : Theme.of(c).colorScheme.surfaceContainer,
-                                // A tighter corner on the sender's side marks
-                                // who spoke without extra chrome.
-                                borderRadius: BorderRadius.only(
-                                  topLeft: Radius.circular(own ? 18 : 6),
-                                  topRight: Radius.circular(own ? 6 : 18),
-                                  bottomLeft: const Radius.circular(18),
-                                  bottomRight: const Radius.circular(18),
+                                : () => bloc.add(ChatLoad(older: true)),
+                            child: Text(
+                              s.loadingOlder
+                                  ? 'Loading earlier messages…'
+                                  : 'Load earlier messages',
+                            ),
+                          );
+                        }
+                        final message = s.messages[index];
+                        final own =
+                            entityId(message.data['senderId']) ==
+                            c.read<AuthCubit>().userId;
+                        return Align(
+                          alignment: own
+                              ? Alignment.centerRight
+                              : Alignment.centerLeft,
+                          child: SwipeReply(
+                            enabled: !message.flag('isDeleted'),
+                            onReply: () => startReply(message),
+                            child: GestureDetector(
+                              key: ValueKey('message-bubble-${message.id}'),
+                              onDoubleTap: message.flag('isDeleted')
+                                  ? null
+                                  : () => menu(message),
+                              onLongPress: message.flag('isDeleted')
+                                  ? null
+                                  : () => menu(message),
+                              child: Container(
+                                margin: const EdgeInsets.only(bottom: 12),
+                                padding: const EdgeInsets.all(12),
+                                constraints: BoxConstraints(
+                                  maxWidth: MediaQuery.sizeOf(c).width * .82,
                                 ),
-                                border: own
-                                    ? null
-                                    : Border.all(
-                                        color: TwonPalette.moonBlue.withValues(
-                                          alpha: .16,
-                                        ),
-                                      ),
-                                boxShadow: const [
-                                  BoxShadow(
-                                    color: Color(0x14071A33),
-                                    blurRadius: 3,
-                                    offset: Offset(0, 1),
+                                decoration: BoxDecoration(
+                                  color: own
+                                      ? Theme.of(c).colorScheme.primaryContainer
+                                      : Theme.of(
+                                          c,
+                                        ).colorScheme.surfaceContainer,
+                                  // A tighter corner on the sender's side marks
+                                  // who spoke without extra chrome.
+                                  borderRadius: BorderRadius.only(
+                                    topLeft: Radius.circular(own ? 18 : 6),
+                                    topRight: Radius.circular(own ? 6 : 18),
+                                    bottomLeft: const Radius.circular(18),
+                                    bottomRight: const Radius.circular(18),
                                   ),
-                                ],
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  if (!own)
-                                    Text(
-                                      message
-                                              .object('senderId')['fullName']
-                                              ?.toString() ??
-                                          'Member',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  if (message.object('replyPreview').isNotEmpty)
-                                    Container(
-                                      margin: const EdgeInsets.only(bottom: 8),
-                                      padding: const EdgeInsets.all(8),
-                                      decoration: BoxDecoration(
-                                        border: Border(
-                                          left: BorderSide(
-                                            color: Theme.of(
-                                              c,
-                                            ).colorScheme.primary,
-                                            width: 3,
-                                          ),
+                                  border: own
+                                      ? null
+                                      : Border.all(
+                                          color: TwonPalette.moonBlue
+                                              .withValues(alpha: .16),
                                         ),
-                                      ),
-                                      child: Text(
-                                        message
-                                                .object('replyPreview')['body']
-                                                ?.toString() ??
-                                            'Reply to attachment',
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  if (message.flag('isDeleted'))
-                                    Text(
-                                      message.text('removedBy').isEmpty
-                                          ? 'This message was deleted'
-                                          : 'This message was removed by a moderator',
-                                      style: const TextStyle(
-                                        fontStyle: FontStyle.italic,
-                                      ),
-                                    )
-                                  else ...[
-                                    // CHAT-1 (F01): the caption is optional; no placeholder text.
-                                    if (chatCaption(
-                                      message.text('body'),
-                                      message.text('attachment').isNotEmpty ||
-                                          message
-                                              .rows('attachments')
-                                              .isNotEmpty,
-                                    ).isNotEmpty)
-                                      Text(
-                                        chatCaption(
-                                          message.text('body'),
-                                          message
-                                                  .text('attachment')
-                                                  .isNotEmpty ||
-                                              message
-                                                  .rows('attachments')
-                                                  .isNotEmpty,
-                                        ),
-                                      ),
-                                    if (message.text('attachment').isNotEmpty)
-                                      MessageAttachment(
-                                        message.text('attachment'),
-                                        thumbnail: message.text(
-                                          'attachmentThumbnail',
-                                        ),
-                                        kind: message.text('attachmentKind'),
-                                      ),
-                                    ...message
-                                        .rows('attachments')
-                                        .map(
-                                          (a) => MessageAttachment(
-                                            '${a['url']}',
-                                            thumbnail:
-                                                '${a['thumbnail'] ?? ''}',
-                                            kind: '${a['kind'] ?? ''}',
-                                          ),
-                                        ),
-                                    MessageReactionChips(
-                                      reactions: message.rows('reactions'),
-                                      userId: c.read<AuthCubit>().userId,
-                                      busy: reacting.contains(message.id),
-                                      onReact: (emoji) => react(message, emoji),
-                                    ),
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          '${DateTime.tryParse(message.text('createdAt'))?.toLocal().hour ?? ''}:${(DateTime.tryParse(message.text('createdAt'))?.toLocal().minute ?? 0).toString().padLeft(2, '0')}${message.flag('isEdited') ? ' · edited' : ''}',
-                                          style: Theme.of(
-                                            c,
-                                          ).textTheme.labelSmall,
-                                        ),
-                                        if (own)
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              left: 4,
-                                            ),
-                                            child: Builder(
-                                              builder: (_) {
-                                                // CHAT-5: Sent, Delivered or Read.
-                                                final status = ownStatus(
-                                                  message,
-                                                  c.read<AuthCubit>().userId,
-                                                  s.receipts,
-                                                );
-                                                return Icon(
-                                                  status == 'Sent'
-                                                      ? Icons.done
-                                                      : Icons.done_all,
-                                                  size: 15,
-                                                  semanticLabel: status,
-                                                  color: status == 'Read'
-                                                      ? TwonPalette.moonBlue
-                                                      : null,
-                                                );
-                                              },
-                                            ),
-                                          ),
-                                        IconButton(
-                                          tooltip: 'Reply or react',
-                                          visualDensity: VisualDensity.compact,
-                                          onPressed: () => menu(message),
-                                          icon: const Icon(
-                                            Icons.more_horiz,
-                                            size: 18,
-                                          ),
-                                        ),
-                                      ],
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Color(0x14071A33),
+                                      blurRadius: 3,
+                                      offset: Offset(0, 1),
                                     ),
                                   ],
-                                ],
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (!own)
+                                      Text(
+                                        message
+                                                .object('senderId')['fullName']
+                                                ?.toString() ??
+                                            'Member',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    if (message
+                                        .object('replyPreview')
+                                        .isNotEmpty)
+                                      Container(
+                                        margin: const EdgeInsets.only(
+                                          bottom: 8,
+                                        ),
+                                        padding: const EdgeInsets.all(8),
+                                        decoration: BoxDecoration(
+                                          border: Border(
+                                            left: BorderSide(
+                                              color: Theme.of(
+                                                c,
+                                              ).colorScheme.primary,
+                                              width: 3,
+                                            ),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          message
+                                                  .object(
+                                                    'replyPreview',
+                                                  )['body']
+                                                  ?.toString() ??
+                                              'Reply to attachment',
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    if (message.flag('isDeleted'))
+                                      Text(
+                                        message.text('removedBy').isEmpty
+                                            ? 'This message was deleted'
+                                            : 'This message was removed by a moderator',
+                                        style: const TextStyle(
+                                          fontStyle: FontStyle.italic,
+                                        ),
+                                      )
+                                    else ...[
+                                      // CHAT-1 (F01): the caption is optional; no placeholder text.
+                                      if (chatCaption(
+                                        message.text('body'),
+                                        message.text('attachment').isNotEmpty ||
+                                            message
+                                                .rows('attachments')
+                                                .isNotEmpty,
+                                      ).isNotEmpty)
+                                        Text(
+                                          chatCaption(
+                                            message.text('body'),
+                                            message
+                                                    .text('attachment')
+                                                    .isNotEmpty ||
+                                                message
+                                                    .rows('attachments')
+                                                    .isNotEmpty,
+                                          ),
+                                        ),
+                                      if (message.text('attachment').isNotEmpty)
+                                        MessageAttachment(
+                                          message.text('attachment'),
+                                          thumbnail: message.text(
+                                            'attachmentThumbnail',
+                                          ),
+                                          kind: message.text('attachmentKind'),
+                                        ),
+                                      ...message
+                                          .rows('attachments')
+                                          .map(
+                                            (a) => MessageAttachment(
+                                              '${a['url']}',
+                                              thumbnail:
+                                                  '${a['thumbnail'] ?? ''}',
+                                              kind: '${a['kind'] ?? ''}',
+                                            ),
+                                          ),
+                                      MessageReactionChips(
+                                        reactions: message.rows('reactions'),
+                                        userId: c.read<AuthCubit>().userId,
+                                        busy: reacting.contains(message.id),
+                                        onReact: (emoji) =>
+                                            react(message, emoji),
+                                      ),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            '${DateTime.tryParse(message.text('createdAt'))?.toLocal().hour ?? ''}:${(DateTime.tryParse(message.text('createdAt'))?.toLocal().minute ?? 0).toString().padLeft(2, '0')}${message.flag('isEdited') ? ' · edited' : ''}',
+                                            style: Theme.of(
+                                              c,
+                                            ).textTheme.labelSmall,
+                                          ),
+                                          if (own)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                left: 4,
+                                              ),
+                                              child: Builder(
+                                                builder: (_) {
+                                                  // CHAT-5: Sent, Delivered or Read.
+                                                  final status = ownStatus(
+                                                    message,
+                                                    c.read<AuthCubit>().userId,
+                                                    s.receipts,
+                                                  );
+                                                  return Icon(
+                                                    status == 'Sent'
+                                                        ? Icons.done
+                                                        : Icons.done_all,
+                                                    size: 15,
+                                                    semanticLabel: status,
+                                                    color: status == 'Read'
+                                                        ? TwonPalette.moonBlue
+                                                        : null,
+                                                  );
+                                                },
+                                              ),
+                                            ),
+                                          IconButton(
+                                            tooltip: 'Reply or react',
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            onPressed: () => menu(message),
+                                            icon: const Icon(
+                                              Icons.more_horiz,
+                                              size: 18,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      );
-                    },
+                        );
+                      },
+                    ),
                   ),
           ),
           if (reply != null)

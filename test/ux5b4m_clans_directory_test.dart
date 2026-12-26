@@ -14,9 +14,11 @@ import 'package:twon_mobile/features/auth/auth_cubit.dart';
 import 'package:twon_mobile/features/clans/clan_pages.dart';
 import 'api_session_test.dart' show MemoryStore, ApiAdapter;
 
-/// TWON-UX-5B4m: the Mobile Clans tab keeps the directory and adds a "Your clan"
-/// shortcut for members, with Create clan unavailable (and explained) for them.
-/// The shortcut comes from `clans/me`, which the directory never waits for.
+/// TWON-UX-5B4m: the Mobile Clans directory adds a "Your clan" shortcut for
+/// members, with Create clan unavailable (and explained) for them. Since the
+/// membership-aware tab, members land on their own clan and reach the directory
+/// with Explore clans; the shortcut comes from `clans/me`, which the tab waits
+/// for only briefly ([ClansPage.membershipGrace]).
 
 const viewerA = {
   'id': 'acct-a',
@@ -86,6 +88,8 @@ class ClansHarness {
     api = DioRepository(baseUrl: 'https://test.invalid/api/v1', store: store);
     api.dio.httpClientAdapter = ApiAdapter((r) async {
       calls.add(r);
+      final routed = route?.call(r);
+      if (routed != null) return routed;
       final token = '${r.headers['Authorization'] ?? ''}'.replaceFirst(
         'Bearer ',
         '',
@@ -124,6 +128,9 @@ class ClansHarness {
     });
   }
   final store = MemoryStore();
+
+  /// Answers a request first when it returns non-null (per-test endpoints).
+  Future<ResponseBody>? Function(RequestOptions r)? route;
   late final DioRepository api;
   final calls = <RequestOptions>[];
   Json? created;
@@ -195,7 +202,20 @@ class ClansHarness {
 final shortcut = find.byKey(const ValueKey('your-clan-shortcut'));
 final createEnabled = find.byTooltip('Create clan');
 final createUnavailable = find.byTooltip("You're already in a clan");
-Finder clanCard(String name) => find.widgetWithText(ListTile, name);
+
+/// A member's Clans tab opens on their clan; this opens the directory.
+final exploreClans = find.byKey(const ValueKey('explore-clans'));
+Future<void> explore(WidgetTester tester) async {
+  await tester.tap(exploreClans);
+  await tester.pumpAndSettle();
+}
+
+/// The member's own clan shown inside the Clans tab.
+Finder myClan(String id) =>
+    find.byWidgetPredicate((w) => w is ClanPage && w.embedded && w.id == id);
+
+/// A clan card in the directory grid.
+Finder clanCard(String name) => find.widgetWithText(ClanGridCard, name);
 
 void expectDirectory() {
   expect(find.byType(ClansPage), findsOneWidget);
@@ -238,6 +258,10 @@ void main() {
       final h = ClansHarness()
         ..me = (_) async => ok(mine('c-own', 'Kathmandu Creators'));
       await h.mount(tester);
+      // The tab opens on the member's clan; Explore clans opens the directory.
+      expect(myClan('c-own'), findsOneWidget);
+      expect(clanCard('Open Pack'), findsNothing);
+      await explore(tester);
       expectDirectory();
       expect(shortcut, findsOneWidget);
       expect(
@@ -273,6 +297,7 @@ void main() {
       ..me = (_) async =>
           ok(mine('c-own', 'Kathmandu Creators', title: 'Alpha'));
     await h.mount(tester);
+    await explore(tester);
     expect(
       find.descendant(
         of: shortcut,
@@ -285,21 +310,18 @@ void main() {
   });
 
   testWidgets(
-    '5 + 14. the shortcut opens the existing clan route; Back returns to the directory',
+    '5 + 14. in Explore, the shortcut returns to your clan inside the tab (no extra page to go back through)',
     (tester) async {
       final h = ClansHarness()
         ..me = (_) async => ok(mine('c-own', 'Kathmandu Creators'));
       await h.mount(tester);
+      await explore(tester);
       await tester.tap(shortcut);
       await tester.pumpAndSettle();
-      expect(find.byType(ClanPage), findsOneWidget);
-      expect(tester.widget<ClanPage>(find.byType(ClanPage)).id, 'c-own');
+      expect(myClan('c-own'), findsOneWidget);
       expect(h.calls.any((r) => r.path == 'clans/c-own'), isTrue);
-      final router = GoRouterLike.of(tester);
-      router.pop();
-      await tester.pumpAndSettle();
-      expectDirectory();
-      expect(shortcut, findsOneWidget);
+      expect(GoRouter.of(tester.element(myClan('c-own'))).canPop(), isFalse);
+      expect(h.meCalls, 1);
       await h.close(tester);
     },
   );
@@ -312,6 +334,7 @@ void main() {
         ..me = (_) async =>
             ok(mine('c-own', 'Kathmandu Creators', title: 'Alpha'));
       await h.mount(tester);
+      await explore(tester);
       expect(
         tester.getSemantics(shortcut),
         isSemantics(
@@ -375,26 +398,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(h.created?['name'], 'New Pack');
       expect(h.created?['country'], 'Nepal');
-      expect(
-        find.byType(ClanEditor),
-        findsNothing,
-      ); // the existing flow returns to the directory
+      expect(find.byType(ClanEditor), findsNothing);
+      // Back in the tab, the new clan is yours: the tab shows it.
+      expect(myClan('c-new'), findsOneWidget);
+      expect(h.meCalls, 2); // one re-read on return, no polling
+      await explore(tester);
       expect(
         find.descendant(of: shortcut, matching: find.text('New Pack · Alpha')),
         findsOneWidget,
       );
       expect(createUnavailable, findsOneWidget);
-      expect(h.meCalls, 2); // one re-read on return, no polling
       await h.close(tester);
     },
   );
 
   testWidgets(
-    '8. loading: the directory shows while membership is pending; Create clan stays available',
+    '8. loading: after a short wait the directory shows while membership is pending; Create clan stays available',
     (tester) async {
       final pending = Completer<ResponseBody>();
       final h = ClansHarness()..me = (_) => pending.future;
-      await h.mount(tester);
+      await h.mount(tester, openClans: false);
+      await tester.tap(find.byKey(const ValueKey('tab-/clans')));
+      await tester.pump(const Duration(milliseconds: 300));
+      // Not yet: no directory flashes before membership is known.
+      expect(find.byType(ClanGridCard), findsNothing);
+      await tester.pump(ClansPage.membershipGrace);
+      await tester.pumpAndSettle();
       expectDirectory();
       expect(shortcut, findsNothing);
       expect(
@@ -433,7 +462,7 @@ void main() {
   );
 
   testWidgets(
-    '8. hung membership request: the directory is usable at once and stays usable',
+    '8. hung membership request: the directory opens after the short wait and stays usable',
     (tester) async {
       final h = ClansHarness()
         ..me = (_) => Completer<ResponseBody>().future; // never answers
@@ -455,6 +484,8 @@ void main() {
       expect(shortcut, findsNothing);
       pending.complete(ok(mine('c-own', 'Kathmandu Creators')));
       await tester.pumpAndSettle();
+      // The directory stays (no switch under the user); the shortcut appears.
+      expect(myClan('c-own'), findsNothing);
       expect(shortcut, findsOneWidget);
       expect(createUnavailable, findsOneWidget);
       expectDirectory();
@@ -504,6 +535,10 @@ void main() {
       expect(shortcut, findsNothing);
       await h.switchTo(tester, viewerB);
       await ClansHarness.steps(tester);
+      // B's tab opens on B's clan; Explore shows B's shortcut.
+      expect(myClan('c-own'), findsOneWidget);
+      await tester.tap(exploreClans);
+      await ClansHarness.steps(tester);
       expect(
         find.descendant(
           of: shortcut,
@@ -522,6 +557,8 @@ void main() {
       final h = ClansHarness()
         ..me = (_) async => ok(mine('c-own', long, title: 'Alpha'));
       await h.mount(tester, width: 320, scale: 2);
+      expect(tester.takeException(), isNull);
+      await explore(tester);
       expect(tester.takeException(), isNull);
       expect(shortcut, findsOneWidget);
       expect(tester.getSize(shortcut).width, lessThanOrEqualTo(320));
@@ -544,6 +581,7 @@ void main() {
     final h = ClansHarness()
       ..me = (_) async => ok(mine('c-own', 'Kathmandu Creators'));
     await h.mount(tester);
+    await explore(tester);
     await tester.enterText(
       find.widgetWithText(TextField, 'Search clans'),
       'ridge',
@@ -570,6 +608,8 @@ void main() {
         ..me = (_) async => ok(mine('c-own', 'Kathmandu Creators'));
       await h.mount(tester);
       expect(h.meCalls, 1);
+      await explore(tester);
+      expect(h.meCalls, 1); // switching to Explore reads nothing
       // A member visiting another clan can't change membership there: no re-read.
       await tester.tap(clanCard('Open Pack').first);
       await tester.pumpAndSettle();
@@ -577,8 +617,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(h.meCalls, 1);
       // Visiting your own clan (where you could leave): re-read on return.
-      h.me = (_) async => ok(null); // left the clan
-      await tester.tap(shortcut);
+      h.me = (_) async => ok(null); // left the clan elsewhere
+      await tester.tap(clanCard('Kathmandu Creators').first);
       await tester.pumpAndSettle();
       GoRouterLike.of(tester).pop();
       await tester.pumpAndSettle();

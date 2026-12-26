@@ -14,6 +14,10 @@ class ChatLoad extends ChatEvent {
   final bool older;
 }
 
+/// An older page of history (from ChatLoad(older: true)): its own handler, so a
+/// background reload never cancels it and a second request while one runs is dropped.
+class _ChatOlder extends ChatEvent {}
+
 class ChatPatch extends ChatEvent {
   ChatPatch(this.message);
   final Entity message;
@@ -97,9 +101,13 @@ class ChatState {
     this.pending = const [],
     this.typing = const [],
     this.receipts = const {},
+    this.loadingOlder = false,
   });
   final List<Entity> messages;
   final bool loading, sending;
+
+  /// An older page of history is being loaded.
+  final bool loadingOlder;
   final String? error, cursor;
   final int sent;
 
@@ -117,6 +125,7 @@ class ChatState {
     List<OutboxItem>? pending,
     List<String>? typing,
     Json? receipts,
+    bool? loadingOlder,
   }) => ChatState(
     messages: messages ?? this.messages,
     loading: loading ?? this.loading,
@@ -127,6 +136,7 @@ class ChatState {
     pending: pending ?? this.pending,
     typing: typing ?? this.typing,
     receipts: receipts ?? this.receipts,
+    loadingOlder: loadingOlder ?? this.loadingOlder,
   );
 }
 
@@ -196,6 +206,7 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
       );
     });
     on<ChatLoad>(_load, transformer: restartable());
+    on<_ChatOlder>(_loadOlder, transformer: droppable());
     on<ChatSend>(_send, transformer: sequential());
     // Task 15: pushed events update the open chat locally. Before, every event
     // reloaded the last 30 messages and sent a read PATCH, and a 15 s poll did
@@ -399,7 +410,10 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
   late final StreamSubscription<RealtimeEvent> _socket;
   late final Timer _poll;
   Future<void> _load(ChatLoad event, Emitter<ChatState> emit) async {
-    if (event.older && (state.cursor == null || _historyExhausted)) return;
+    if (event.older) {
+      if (state.cursor != null && !_historyExhausted) add(_ChatOlder());
+      return;
+    }
     emit(state.copy(loading: state.messages.isEmpty));
     try {
       final page = await repository.page(
@@ -448,6 +462,47 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
     } catch (error) {
       if (!emit.isDone) {
         emit(state.copy(loading: false, error: error.toString()));
+      }
+    }
+  }
+
+  /// One older page, joined below what is loaded. If the list started again from
+  /// the newest page meanwhile (CHAT-4 gap), the page no longer joins it and is dropped.
+  Future<void> _loadOlder(_ChatOlder event, Emitter<ChatState> emit) async {
+    final cursor = state.cursor;
+    if (cursor == null || _historyExhausted || !_loaded) return;
+    emit(state.copy(loadingOlder: true));
+    try {
+      final page = await repository.page(
+        'conversations/$id/messages',
+        query: {'limit': 30, 'cursor': cursor},
+      );
+      if (emit.isDone) return;
+      if (state.cursor != cursor) {
+        emit(state.copy(loadingOlder: false));
+        return;
+      }
+      _historyExhausted = page.cursor == null;
+      final unique = <String, Entity>{};
+      for (final row in [...state.messages, ...page.items]) {
+        unique.putIfAbsent(row.id, () => row);
+      }
+      final messages = unique.values.toList()
+        ..sort((a, b) => b.text('createdAt').compareTo(a.text('createdAt')));
+      emit(
+        ChatState(
+          messages: messages,
+          sending: state.sending,
+          cursor: page.cursor,
+          sent: state.sent,
+          pending: state.pending,
+          typing: state.typing,
+          receipts: state.receipts,
+        ),
+      );
+    } catch (error) {
+      if (!emit.isDone) {
+        emit(state.copy(loadingOlder: false, error: error.toString()));
       }
     }
   }

@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/collection_cubit.dart';
 import '../../shared/widgets.dart';
 import 'feed_pages.dart';
+import 'post_engagement_cubit.dart';
 
 /// POST-4E (D-P17 a): the member's saved posts, newest saved first. Private to
 /// them. Read from the server every time (never from a cache): posts they can
@@ -22,6 +23,13 @@ class _SavedPosts extends StatelessWidget {
   Widget build(BuildContext c) => BlocBuilder<CollectionCubit, CollectionState>(
     builder: (d, s) {
       final cubit = d.read<CollectionCubit>();
+      // A post un-saved here or on any other screen leaves the list at once
+      // (and comes back if that change fails). The shared cache decides.
+      final engagement = d.watch<PostEngagementCubit>();
+      final items = [
+        for (final post in s.items)
+          if (engagement.resolve(post).flag('bookmarked')) post,
+      ];
       return RefreshIndicator(
         onRefresh: () => cubit.load(),
         child: ListView(
@@ -29,25 +37,25 @@ class _SavedPosts extends StatelessWidget {
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
             const PageHeading('Saved posts', 'Only you can see what you save.'),
-            if (s.loading && s.items.isEmpty) ...const [
+            if (s.loading && items.isEmpty) ...const [
               FeedSkeleton(),
               FeedSkeleton(),
-            ] else if (s.items.isEmpty && s.error != null)
+            ] else if (items.isEmpty && s.error != null)
               ErrorPanel(s.error!, retry: () => cubit.load())
-            else if (s.items.isEmpty && s.loaded && s.cursor == null)
+            else if (items.isEmpty && s.loaded && s.cursor == null)
               const BrandEmptyState(
                 asset: 'empty-feed',
                 title: 'No saved posts yet.',
                 message: 'Tap Save on a post to keep it here.',
               ),
-            for (final post in s.items)
+            for (final post in items)
               PostCard(
                 key: ValueKey(post.id),
                 post: post,
                 refresh: () => cubit.load(),
                 onChanged: cubit.replace,
               ),
-            if (s.error != null && s.items.isNotEmpty)
+            if (s.error != null && items.isNotEmpty)
               ErrorPanel(
                 s.error!,
                 retry: () => cubit.load(more: s.cursor != null),
