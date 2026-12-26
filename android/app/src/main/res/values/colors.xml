@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- TWON Midnight navy (#071A33), the brand background behind the logo. -->
+    <color name="twon_midnight">#071A33</color>
+    <color name="ic_launcher_background">#071A33</color>
+</resources>

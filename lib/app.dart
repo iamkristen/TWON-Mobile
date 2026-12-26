@@ -28,6 +28,7 @@ import 'features/account/account_pages.dart';
 import 'features/account/notifications.dart';
 import 'features/account/identity_verification.dart';
 import 'features/account/settings_pages.dart';
+import 'shared/immersive_nav.dart';
 import 'shared/widgets.dart';
 import 'shared/brand_motion.dart';
 import 'features/points/points_pages.dart';
@@ -374,9 +375,19 @@ GoRouter _router(AuthCubit auth, Listenable refresh) {
             ),
           GoRoute(path: '/support', builder: (_, _) => const SupportPage()),
           GoRoute(path: '/settings', builder: (_, _) => const SettingsPage()),
+          // Notification and privacy preferences now sit on Settings itself,
+          // as on the WebApp; old links (and notifications) still land there.
           GoRoute(
             path: '/settings/preferences',
-            builder: (_, _) => const PreferencesPage(),
+            redirect: (_, _) => '/settings',
+          ),
+          GoRoute(
+            path: '/settings/security',
+            builder: (_, _) => const SecurityPage(),
+          ),
+          GoRoute(
+            path: '/settings/blocked',
+            builder: (_, _) => const BlockedAccountsPage(),
           ),
           GoRoute(
             path: '/settings/moderation',
@@ -446,6 +457,29 @@ class _AppShellState extends State<AppShell> {
   final _scaffold = GlobalKey<ScaffoldState>();
   bool _drawerOpen = false;
 
+  /// The shared hide/reveal signal for the Den top bar and the dock.
+  final _nav = ImmersiveNavController();
+
+  @override
+  void didUpdateWidget(AppShell old) {
+    super.didUpdateWidget(old);
+    // Any change of page (a tab, or a page within one) shows the chrome.
+    if (old.path != widget.path) _nav.reveal();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Nothing hides while a screen reader is on.
+    _nav.screenReader = MediaQuery.accessibleNavigationOf(context);
+  }
+
+  @override
+  void dispose() {
+    _nav.dispose();
+    super.dispose();
+  }
+
   String get path => widget.path;
   Widget get child => widget.child;
   StatefulNavigationShell? get navigationShell => widget.navigationShell;
@@ -481,57 +515,70 @@ class _AppShellState extends State<AppShell> {
     return false;
   }
 
-  @override
-  Widget build(BuildContext c) {
+  /// The shell's top bar: fixed above the page, or for Den ([den]) the same
+  /// bar floating inside the feed's scroll, below the status bar.
+  PreferredSizeWidget _appBar(
+    BuildContext c, {
+    required bool primary,
+    bool den = false,
+  }) {
     final scheme = Theme.of(c).colorScheme;
-    final primary = navigationShell != null;
     final titledPrimary = primary && path != '/feed' && title.isNotEmpty;
     final compactTitle = titledPrimary && MediaQuery.sizeOf(c).width < 360;
+    return AppBar(
+      primary: !den,
+      leading: !primary && c.canPop()
+          ? BackButton(onPressed: () => c.pop())
+          : null,
+      // UX-4D: on a narrow phone (under 360 dp) a titled tab page trims only
+      // padding: the leading slot to its 48 dp button, the title gaps and
+      // the trailing spacer, so "Gatherings" fits whole. Every action and
+      // its 48 dp target is kept.
+      leadingWidth: compactTitle ? 48 : null,
+      titleSpacing: compactTitle ? 4 : (titledPrimary ? 16 : 0),
+      title: titledPrimary ? ShellTitle(title) : const BrandWordmark(width: 104),
+      actions: [
+        IconButton(
+          tooltip: path == '/messages' ? 'Search chats' : 'Find members',
+          onPressed: () =>
+              path == '/messages' ? searchConversations(c) : c.push('/search'),
+          icon: const Icon(Icons.search_rounded, size: 22),
+        ),
+        if (path != '/messages') const NotificationBell(),
+        if (path != '/messages')
+          IconButton(
+            tooltip: 'Settings',
+            onPressed: () => c.push('/settings'),
+            icon: const Icon(Icons.settings_outlined, size: 22),
+          ),
+        SizedBox(width: compactTitle ? 0 : 6),
+      ],
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(1),
+        child: Container(
+          height: 1,
+          color: scheme.outlineVariant.withValues(alpha: .22),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final primary = navigationShell != null;
     final postEditor =
         path == '/posts/new' || RegExp(r'^/posts/[^/]+/edit$').hasMatch(path);
     if (postEditor) return Scaffold(body: SafeArea(child: child));
 
+    // Den is immersive: its top bar floats inside the feed's own scroll (see
+    // FeedTimeline) and the feed runs behind the floating dock.
+    final den = primary && path == '/feed';
+    final dark = Theme.of(c).brightness == Brightness.dark;
     final scaffold = Scaffold(
       key: _scaffold,
       onDrawerChanged: (open) => setState(() => _drawerOpen = open),
-      appBar: AppBar(
-        leading: !primary && c.canPop()
-            ? BackButton(onPressed: () => c.pop())
-            : null,
-        // UX-4D: on a narrow phone (under 360 dp) a titled tab page trims only
-        // padding: the leading slot to its 48 dp button, the title gaps and
-        // the trailing spacer, so "Gatherings" fits whole. Every action and
-        // its 48 dp target is kept.
-        leadingWidth: compactTitle ? 48 : null,
-        titleSpacing: compactTitle ? 4 : (titledPrimary ? 16 : 0),
-        title: titledPrimary
-            ? ShellTitle(title)
-            : const BrandWordmark(width: 104),
-        actions: [
-          IconButton(
-            tooltip: path == '/messages' ? 'Search chats' : 'Find members',
-            onPressed: () => path == '/messages'
-                ? searchConversations(c)
-                : c.push('/search'),
-            icon: const Icon(Icons.search_rounded, size: 22),
-          ),
-          if (path != '/messages') const NotificationBell(),
-          if (path != '/messages')
-            IconButton(
-              tooltip: 'Settings',
-              onPressed: () => c.push('/settings'),
-              icon: const Icon(Icons.settings_outlined, size: 22),
-            ),
-          SizedBox(width: compactTitle ? 0 : 6),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Container(
-            height: 1,
-            color: scheme.outlineVariant.withValues(alpha: .22),
-          ),
-        ),
-      ),
+      appBar: den ? null : _appBar(c, primary: primary),
+      extendBody: den,
       floatingActionButton: path == '/messages'
           ? FloatingActionButton(
               tooltip: 'New message',
@@ -540,14 +587,32 @@ class _AppShellState extends State<AppShell> {
             )
           : null,
       drawer: TwonDrawer(path: path),
-      body: SafeArea(top: false, bottom: !primary, child: child),
+      body: primary
+          ? ImmersiveNav(
+              controller: _nav,
+              topBar: (c) => _appBar(c, primary: true, den: true),
+              // Without the app bar the status bar keeps Den's background
+              // and the icons the theme's contrast.
+              child: AnnotatedRegion<SystemUiOverlayStyle>(
+                value: (dark
+                        ? SystemUiOverlayStyle.light
+                        : SystemUiOverlayStyle.dark)
+                    .copyWith(statusBarColor: Colors.transparent),
+                child: SafeArea(top: den, bottom: false, child: child),
+              ),
+            )
+          : SafeArea(top: false, bottom: true, child: child),
       bottomNavigationBar: primary
-          ? SocialBottomBar(
-              selectedIndex: navigationShell!.currentIndex,
-              onSelect: (index) {
-                HapticFeedback.selectionClick();
-                navigationShell!.goBranch(index);
-              },
+          ? FloatingDock(
+              controller: _nav,
+              child: SocialBottomBar(
+                selectedIndex: navigationShell!.currentIndex,
+                onSelect: (index) {
+                  HapticFeedback.selectionClick();
+                  _nav.reveal();
+                  navigationShell!.goBranch(index);
+                },
+              ),
             )
           : null,
     );
@@ -623,23 +688,59 @@ class ShellTitle extends StatelessWidget {
   }
 }
 
-/// A11Y-FINAL (R1): how the bottom bar draws its labels at the user's text
-/// size: one font size for every label (before text scaling), each label's
-/// lines, and the tab widths.
+/// How the liquid-pill bar fits the user's screen and text size, worked out
+/// once for the longest label so the bar never changes shape between tabs:
+/// the decorative padding (reduced first when room is short), the label size
+/// and lines, each label's width, and the track height.
 @immutable
-class NavLabelFit {
-  const NavLabelFit({
+class PillNavLayout {
+  const PillNavLayout({
+    required this.margin,
+    required this.inset,
+    required this.pad,
+    this.gap = SocialBottomBar.iconGap,
     required this.fontSize,
     required this.lines,
-    required this.slots,
+    required this.labelWidths,
+    required this.trackHeight,
   });
+
+  /// Space around the bar, and the navy space between its side edges and
+  /// the tabs (so the selected pill never touches the bar at either end).
+  final double margin, inset;
+
+  /// The pill's horizontal padding around the icon and label, and the gap
+  /// between them.
+  final double pad, gap;
+
+  /// The label size before text scaling, and each label's lines.
   final double fontSize;
   final List<List<String>> lines;
-  final List<double> slots;
+
+  /// Each label's drawn width (its widest line), at the user's text size.
+  final List<double> labelWidths;
+
+  /// The tabs' height (their touch targets) and, inside it, the selected
+  /// pill's: [SocialBottomBar.pillInset] of navy above and below it.
+  final double trackHeight;
+  double get pillHeight => trackHeight - 2 * SocialBottomBar.pillInset;
+  double get pillRadius => math.min(SocialBottomBar.pillRadius, pillHeight / 2);
   int get maxLines => lines.fold(1, (m, l) => math.max(m, l.length));
 }
 
-class SocialBottomBar extends StatelessWidget {
+/// The bottom navigation: five tabs; inactive ones show their icon only, the
+/// selected one its icon and label inside a compact crimson pill, inset in the
+/// navy bar with navy space on every side.
+///
+/// One ~200 ms animation drives every change. Each tab has a reveal value
+/// (0 = icon only, 1 = icon and label) that eases towards its target, so the
+/// old label fades out while the new one fades in; the other icons share the
+/// rest of the width evenly. The pill glides from where it is to the new tab,
+/// both edges together (no stretch, no bounce). A tap during a change starts
+/// from wherever things are, never from a jump. Reduced motion makes every
+/// change immediate. The tabs themselves are untouched:
+/// only this bar repaints.
+class SocialBottomBar extends StatefulWidget {
   const SocialBottomBar({
     super.key,
     required this.selectedIndex,
@@ -649,331 +750,462 @@ class SocialBottomBar extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onSelect;
 
-  /// Fixed so the sliding pill has a stable track to travel along; the tab
-  /// content is laid out to fit exactly this height.
-  static const double _trackHeight = 54;
+  /// Every tab keeps at least a 48 dp touch target.
+  static const double minTabWidth = 48;
+  static const double iconSize = 22;
+  static const double iconGap = 8;
+
+  /// Navy space above and below the selected pill.
+  static const double pillInset = 8;
+
+  /// The pill's padding above and below its icon or label.
+  static const double pillPadV = 9;
+  static const double pillRadius = 18;
+
+  /// The label as drawn (before the user's text scaling).
+  static const double labelSize = 13;
+
+  /// With large text a label is never eased below this size as rendered; past
+  /// it, it ellipsises (its full name stays in the tab's semantics and tooltip).
+  static const double minEffectiveLabelSize = 14;
+
+  /// Where a long label may break onto a second line, as a hyphenated word.
+  static const Map<String, List<String>> labelBreaks = {
+    'Gatherings': ['Gather-', 'ings'],
+  };
+
+  static TextStyle labelStyle(double fontSize) => TextStyle(
+    fontSize: fontSize,
+    height: 1.15,
+    fontWeight: FontWeight.w700,
+    letterSpacing: .1,
+  );
+
+  /// Decorative spacing, roomiest first: (margin, side inset, pill padding,
+  /// icon-label gap). The last is only for 320 dp phones and large text,
+  /// where it keeps "Gatherings" on one line beside four 48 dp tabs.
+  static const _chrome = [
+    (12.0, 12.0, 16.0, iconGap),
+    (10.0, 10.0, 14.0, iconGap),
+    (6.0, 8.0, 12.0, iconGap),
+    (4.0, 6.0, 10.0, 6.0),
+    (2.0, 5.0, 6.0, 6.0),
+  ];
+
+  static double _textWidth(
+    String text,
+    double size,
+    TextScaler scaler,
+    TextStyle base,
+  ) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: base.merge(labelStyle(size))),
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
+  /// In order of preference, for the longest label at [width] dp:
+  /// 1. the roomiest padding that fits it whole on one line at the user's size;
+  /// 2. the tightest padding, with long labels on two lines ([labelBreaks]);
+  /// 3. then labels eased down together, never below [minEffectiveLabelSize]
+  ///    as rendered; 4. past that floor, an ellipsis.
+  /// The other four tabs always keep their 48 dp.
+  @visibleForTesting
+  static PillNavLayout layoutFor(
+    List<String> labels,
+    TextScaler scaler,
+    double width, {
+    TextStyle base = const TextStyle(),
+  }) {
+    // The bar's 1 dp border on each side, too.
+    double room((double, double, double, double) c) =>
+        width -
+        2 * (c.$1 + c.$2 + 1) -
+        (labels.length - 1) * minTabWidth -
+        2 * c.$3 -
+        iconSize -
+        c.$4;
+    double widest(List<List<String>> lines, double size) => lines
+        .expand((l) => l)
+        .map((l) => _textWidth(l, size, scaler, base))
+        .fold(0.0, math.max);
+    PillNavLayout make(
+      (double, double, double, double) chrome,
+      double size,
+      List<List<String>> lines,
+    ) {
+      final widths = [
+        for (final l in lines)
+          l.map((x) => _textWidth(x, size, scaler, base)).fold(0.0, math.max),
+      ];
+      final maxLines = lines.fold(1, (m, l) => math.max(m, l.length));
+      final line = scaler.scale(size) * 1.15;
+      final content = math.max(iconSize, maxLines * line);
+      return PillNavLayout(
+        margin: chrome.$1,
+        inset: chrome.$2,
+        pad: chrome.$3,
+        gap: chrome.$4,
+        fontSize: size,
+        lines: lines,
+        labelWidths: [
+          for (final w in widths)
+            math.min(w, room(chrome)),
+        ],
+        trackHeight: (content + 2 * (pillPadV + pillInset)).ceilToDouble(),
+      );
+    }
+
+    final single = [
+      for (final l in labels) [l],
+    ];
+    for (final chrome in _chrome) {
+      if (widest(single, labelSize) <= room(chrome)) {
+        return make(chrome, labelSize, single);
+      }
+    }
+    final tight = _chrome.last;
+    final broken = [
+      for (final l in labels) labelBreaks[l] ?? [l],
+    ];
+    var size = labelSize;
+    while (widest(broken, size) > room(tight) &&
+        scaler.scale(size - .25) >= minEffectiveLabelSize) {
+      size -= .25;
+    }
+    return make(tight, size, broken);
+  }
+
+  /// Tab widths for the given reveal values: a tab showing (part of) its label
+  /// gets exactly the room for it; the rest share what is left equally.
+  @visibleForTesting
+  static List<double> slotWidths(
+    List<double> reveal,
+    PillNavLayout layout,
+    double track,
+  ) {
+    final n = reveal.length;
+    final out = List<double>.filled(n, 0);
+    var used = 0.0, free = 0;
+    for (var i = 0; i < n; i++) {
+      if (reveal[i] <= 0) {
+        free++;
+        continue;
+      }
+      out[i] = math.max(
+        minTabWidth,
+        2 * layout.pad +
+            iconSize +
+            reveal[i] * (layout.gap + layout.labelWidths[i]),
+      );
+      used += out[i];
+    }
+    final share = free == 0 ? 0.0 : math.max(minTabWidth, (track - used) / free);
+    for (var i = 0; i < n; i++) {
+      if (reveal[i] <= 0) out[i] = share;
+    }
+    return out;
+  }
+
+  @override
+  State<SocialBottomBar> createState() => _SocialBottomBarState();
+}
+
+class _SocialBottomBarState extends State<SocialBottomBar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _move = AnimationController(
+    vsync: this,
+    value: 1,
+  );
+  late List<double> _from = _targets(widget.selectedIndex);
+
+  /// The pill's horizontal edges when the current change began (null before
+  /// the first change: it simply sits under its tab).
+  (double, double)? _pillFrom;
+  (double, double) _pillNow = (0, 0);
+
+  List<double> _targets(int selected) => [
+    for (var i = 0; i < AppShell.destinations.length; i++)
+      i == selected ? 1.0 : 0.0,
+  ];
+
+  double get _t => Curves.easeOutCubic.transform(_move.value);
+
+  List<double> _reveal() {
+    final to = _targets(widget.selectedIndex);
+    return [for (var i = 0; i < to.length; i++) _from[i] + (to[i] - _from[i]) * _t];
+  }
+
+  @override
+  void didUpdateWidget(SocialBottomBar old) {
+    super.didUpdateWidget(old);
+    if (old.selectedIndex == widget.selectedIndex) return;
+    // Start from what is on screen now (also mid-change after a quick tap).
+    final to = _targets(old.selectedIndex);
+    _from = [for (var i = 0; i < to.length; i++) _from[i] + (to[i] - _from[i]) * _t];
+    _pillFrom = _pillNow;
+    _move.duration = TwonMotion.of(context, TwonMotion.base);
+    _move.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _move.dispose();
+    super.dispose();
+  }
+
+  /// The pill's edges at this frame: both ease together from where they
+  /// began to the selected tab's slot.
+  (double, double) _pill(double left, double right) {
+    final from = _pillFrom;
+    if (from == null || _move.value >= 1) return (left, right);
+    final t = _t;
+    final l = from.$1 + (left - from.$1) * t;
+    final r = from.$2 + (right - from.$2) * t;
+    return (l, math.max(r, l));
+  }
 
   @override
   Widget build(BuildContext c) {
-    final scheme = Theme.of(c).colorScheme;
-    final reduceMotion = MediaQuery.disableAnimationsOf(c);
-    // Shared Wolf motion: the same duration and easing as page transitions
-    // and buttons, so the pill glides rather than bounces.
-    final duration = TwonMotion.of(c, TwonMotion.slow);
-    final curve = reduceMotion ? Curves.linear : TwonMotion.curve;
-    final spring = curve;
-
+    final dark = Theme.of(c).brightness == Brightness.dark;
     final count = AppShell.destinations.length;
-    final labelStyle = TextStyle(fontSize: 12, height: 1.1);
+    final scaler = MediaQuery.textScalerOf(c);
+    final labels = [for (final d in AppShell.destinations) d.$2];
+    final screen = MediaQuery.sizeOf(c).width;
+    final layout = SocialBottomBar.layoutFor(
+      labels,
+      scaler,
+      screen,
+      base: DefaultTextStyle.of(c).style,
+    );
+    // The floating dock is navy in both themes: it sits over the feed.
+    const muted = Color(0xffa9bdd6);
+    // Concentric with the pill: its radius plus the navy around it.
+    final radius = layout.pillRadius + SocialBottomBar.pillInset;
 
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-        child: Container(
+        padding: EdgeInsets.fromLTRB(layout.margin, 6, layout.margin, 8),
+        child: DecoratedBox(
+          key: const ValueKey('nav-bar'),
           decoration: BoxDecoration(
-            color: scheme.surface,
-            borderRadius: BorderRadius.circular(26),
+            color: TwonPalette.navy,
+            borderRadius: BorderRadius.circular(radius),
             border: Border.all(
-              color: Theme.of(c).brightness == Brightness.dark
-                  ? TwonPalette.moonBlue.withValues(alpha: .18)
-                  : scheme.outlineVariant.withValues(alpha: .45),
+              color: TwonPalette.moonBlue.withValues(alpha: dark ? .18 : .26),
             ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(
-                  alpha: Theme.of(c).brightness == Brightness.dark
-                      ? 0.15
-                      : 0.04,
-                ),
+                color: Colors.black.withValues(alpha: dark ? .32 : .18),
                 blurRadius: 18,
-                offset: const Offset(0, -2),
+                offset: const Offset(0, 4),
               ),
             ],
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-          child: LayoutBuilder(
-            builder: (c, constraints) {
-              // UX-4 Batch C: each label keeps its full word. Tabs are equal while
-              // every label fits; otherwise a tab gets the width its label needs.
-              // A11Y-FINAL (R1): with large text a long label breaks onto two
-              // lines, then the labels ease down together to the floor, and the
-              // track grows to hold them (see [fitLabels]).
-              final textScaler = MediaQuery.textScalerOf(c);
-              final fit = fitLabels(
-                [for (final d in AppShell.destinations) d.$2],
-                labelStyle,
-                textScaler,
-                constraints.maxWidth,
-              );
-              final slots = fit.slots;
-              var pillLeft = 0.0;
-              for (var i = 0; i < selectedIndex; i++) {
-                pillLeft += slots[i];
-              }
-              return SizedBox(
-                height: trackHeightFor(fit, textScaler),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // One pill that slides across the whole bar, instead of five
-                    // independent backgrounds fading in place.
-                    AnimatedPositioned(
-                      key: const ValueKey('nav-pill'),
-                      duration: duration,
-                      curve: spring,
-                      left: pillLeft,
-                      width: slots[selectedIndex],
-                      top: 0,
-                      bottom: 0,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: scheme.primary.withValues(alpha: .13),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: scheme.primary.withValues(alpha: .18),
+          child: Padding(
+            // Inside the 1 dp border (a border doesn't pad its child).
+            padding: EdgeInsets.symmetric(
+              horizontal: layout.inset + 1,
+              vertical: 1,
+            ),
+            child: LayoutBuilder(
+              builder: (c, box) => SizedBox(
+                height: layout.trackHeight,
+                child: AnimatedBuilder(
+                  animation: _move,
+                  builder: (c, _) {
+                    final reveal = _reveal();
+                    final slots = SocialBottomBar.slotWidths(
+                      reveal,
+                      layout,
+                      box.maxWidth,
+                    );
+                    final lefts = <double>[];
+                    var x = 0.0;
+                    for (final w in slots) {
+                      lefts.add(x);
+                      x += w;
+                    }
+                    // The pill glides to where the selected tab ends up (the
+                    // tabs ease there on the same curve), so it never dips.
+                    final sel = widget.selectedIndex;
+                    final end = SocialBottomBar.slotWidths(
+                      _targets(sel),
+                      layout,
+                      box.maxWidth,
+                    );
+                    final endLeft = end.take(sel).fold(0.0, (a, b) => a + b);
+                    _pillNow = _pill(endLeft, endLeft + end[sel]);
+                    return Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Positioned(
+                          key: const ValueKey('nav-pill'),
+                          left: _pillNow.$1,
+                          width: _pillNow.$2 - _pillNow.$1,
+                          top: SocialBottomBar.pillInset,
+                          bottom: SocialBottomBar.pillInset,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(
+                                layout.pillRadius,
+                              ),
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [
+                                  TwonPalette.crimson,
+                                  Color.lerp(
+                                    TwonPalette.crimson,
+                                    TwonPalette.navy,
+                                    .38,
+                                  )!,
+                                ],
+                              ),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: .10),
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: TwonPalette.crimson.withValues(
+                                    alpha: dark ? .28 : .22,
+                                  ),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 3),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                      ),
-                    ),
-                    // UX-4D: tab semantics as Material's NavigationBar gives
-                    // them: a tab bar of tabs, each one node announcing its
-                    // name once, its selected state and its position. The
-                    // tooltip stays visual (it repeated the name before).
-                    Semantics(
-                      role: SemanticsRole.tabBar,
-                      container: true,
-                      explicitChildNodes: true,
-                      child: Row(
-                        children: List.generate(count, (i) {
-                          final item = AppShell.destinations[i];
-                          final selected = i == selectedIndex;
-                          return SizedBox(
-                            width: slots[i],
-                            child: MergeSemantics(
-                              child: Semantics(
-                                role: SemanticsRole.tab,
-                                button: true,
-                                selected: selected,
-                                // The whole name, even when it is drawn on two
-                                // lines ("Gather-" / "ings") or cut short.
-                                label: item.$2,
-                                hint: MaterialLocalizations.of(
-                                  c,
-                                ).tabLabel(tabIndex: i + 1, tabCount: count),
-                                child: Tooltip(
-                                  message: item.$2,
-                                  excludeFromSemantics: true,
-                                  child: Material(
-                                    color: Colors.transparent,
-                                    child: InkWell(
-                                      key: ValueKey('tab-${item.$1}'),
-                                      borderRadius: BorderRadius.circular(20),
-                                      onTap: () {
-                                        // Re-tapping the live tab is a no-op rather
-                                        // than a re-navigation. The haptic lives in
-                                        // AppShell, which owns the branch switching.
-                                        if (selected) return;
-                                        onSelect(i);
-                                      },
-                                      child: Column(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          AnimatedScale(
-                                            scale: selected ? 1.1 : 1,
-                                            duration: duration,
-                                            curve: spring,
-                                            child: Icon(
-                                              selected ? item.$4 : item.$3,
-                                              size: 23,
-                                              color: selected
-                                                  ? scheme.primary
-                                                  : scheme.onSurfaceVariant,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 4),
-                                          // AnimatedDefaultTextStyle so the weight and
-                                          // colour cross-fade instead of snapping.
-                                          AnimatedDefaultTextStyle(
-                                            duration: duration,
-                                            curve: curve,
-                                            style: labelStyle.copyWith(
-                                              fontWeight: selected
-                                                  ? FontWeight.w800
-                                                  : FontWeight.w500,
-                                              color: selected
-                                                  ? scheme.primary
-                                                  : scheme.onSurfaceVariant,
-                                            ),
-                                            child: ExcludeSemantics(
-                                              child: Text(
-                                                fit.lines[i].join('\n'),
-                                                // Applied at once, not cross-faded: a
-                                                // text-size change must never pass
-                                                // through sizes the track was not
-                                                // measured for.
-                                                style: TextStyle(
-                                                  fontSize: fit.fontSize,
-                                                ),
-                                                maxLines: fit.lines[i].length,
-                                                textAlign: TextAlign.center,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
+                        // UX-4D: tab semantics as Material's NavigationBar
+                        // gives them: a tab bar of tabs, each one node with its
+                        // name once (shown or not), selected state and position.
+                        Positioned.fill(
+                          child: Semantics(
+                            role: SemanticsRole.tabBar,
+                            container: true,
+                            explicitChildNodes: true,
+                            child: Stack(
+                              children: [
+                                for (var i = 0; i < count; i++)
+                                  Positioned(
+                                    left: lefts[i],
+                                    width: slots[i],
+                                    top: 0,
+                                    bottom: 0,
+                                    child: _tab(c, i, reveal[i], layout, muted),
                                   ),
-                                ),
-                              ),
+                              ],
                             ),
-                          );
-                        }),
-                      ),
-                    ),
-                  ],
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
-              );
-            },
+              ),
+            ),
           ),
         ),
       ),
     );
   }
 
-  /// The width a tab needs to show its whole label (at the selected weight, the
-  /// widest), plus a little breathing room, at the user's text size.
-  @visibleForTesting
-  static double labelSlotWidth(
-    String label,
-    TextStyle style,
-    TextScaler textScaler,
+  Widget _tab(
+    BuildContext c,
+    int i,
+    double reveal,
+    PillNavLayout layout,
+    Color muted,
   ) {
-    final painter = TextPainter(
-      text: TextSpan(
-        text: label,
-        style: style.copyWith(fontWeight: FontWeight.w800),
+    final item = AppShell.destinations[i];
+    final selected = i == widget.selectedIndex;
+    final count = AppShell.destinations.length;
+    // The label shows only in the second half of its growth (and leaves in
+    // the first half of its contraction), so it never draws squeezed.
+    final label = ((reveal - .5) / .5).clamp(0.0, 1.0);
+    final ink = Color.lerp(muted, Colors.white, reveal)!;
+    return MergeSemantics(
+      child: Semantics(
+        role: SemanticsRole.tab,
+        button: true,
+        selected: selected,
+        label: item.$2,
+        hint: MaterialLocalizations.of(
+          c,
+        ).tabLabel(tabIndex: i + 1, tabCount: count),
+        child: Tooltip(
+          message: item.$2,
+          excludeFromSemantics: true,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: ValueKey('tab-${item.$1}'),
+              customBorder: const StadiumBorder(),
+              // No ripple or press highlight: the pill's move is the
+              // feedback. A keyboard focus ring is kept for accessibility.
+              splashFactory: NoSplash.splashFactory,
+              highlightColor: Colors.transparent,
+              overlayColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.focused)
+                    ? Colors.white.withValues(alpha: .12)
+                    : Colors.transparent,
+              ),
+              onTap: () {
+                // Re-tapping the live tab is a no-op rather than a
+                // re-navigation. The haptic lives in AppShell.
+                if (selected) return;
+                widget.onSelect(i);
+              },
+              child: Center(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      reveal > .5 ? item.$4 : item.$3,
+                      size: SocialBottomBar.iconSize,
+                      color: ink,
+                    ),
+                    if (reveal > 0) ...[
+                      SizedBox(width: layout.gap * reveal),
+                      ClipRect(
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          widthFactor: reveal,
+                          child: Opacity(
+                            opacity: label,
+                            child: ExcludeSemantics(
+                              child: SizedBox(
+                                width: layout.labelWidths[i],
+                                child: Text(
+                                  layout.lines[i].join('\n'),
+                                  maxLines: layout.lines[i].length,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: SocialBottomBar.labelStyle(
+                                    layout.fontSize,
+                                  ).copyWith(color: Colors.white),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
-      textDirection: TextDirection.ltr,
-      textScaler: textScaler,
-      maxLines: 1,
-    )..layout();
-    final width = painter.width;
-    painter.dispose();
-    return width + 10;
-  }
-
-  /// Where a label may break onto a second line, as a hyphenated word. Only
-  /// labels too long for a narrow tab need one.
-  static const Map<String, List<String>> labelBreaks = {
-    'Gatherings': ['Gather-', 'ings'],
-  };
-
-  /// The narrowest a tab may be: a 48 dp touch target.
-  static const double minTabWidth = 48;
-
-  /// Labels never ease below this rendered size; past it they ellipsise (the
-  /// full name stays in the tab's semantics and tooltip).
-  static const double minEffectiveLabelSize = 14;
-
-  /// A11Y-FINAL (R1): in order of preference,
-  /// 1. every label whole on one line at the user's size (unchanged behaviour);
-  /// 2. long labels on two lines ([labelBreaks]), still at the user's size;
-  /// 3. then all labels eased down together, only as far as they must and never
-  ///    below [minEffectiveLabelSize] as rendered;
-  /// 4. past that floor, equal tabs and an ellipsis, as before.
-  @visibleForTesting
-  static NavLabelFit fitLabels(
-    List<String> labels,
-    TextStyle style,
-    TextScaler textScaler,
-    double total,
-  ) {
-    // Every tab keeps at least a 48 dp touch target, however short its label.
-    double need(List<String> lines, double size) => lines
-        .map(
-          (l) => labelSlotWidth(l, style.copyWith(fontSize: size), textScaler),
-        )
-        .fold(minTabWidth, math.max);
-    bool fits(List<double> needs) => needs.fold(0.0, (a, b) => a + b) <= total;
-
-    final base = style.fontSize ?? 12;
-    final single = [
-      for (final l in labels) [l],
-    ];
-    var needs = [for (final l in single) need(l, base)];
-    if (fits(needs)) {
-      return NavLabelFit(
-        fontSize: base,
-        lines: single,
-        slots: slotWidths(needs, total),
-      );
-    }
-    final broken = [
-      for (final l in labels) labelBreaks[l] ?? [l],
-    ];
-    var size = base;
-    while (true) {
-      needs = [for (final l in broken) need(l, size)];
-      if (fits(needs) || textScaler.scale(size - .25) < minEffectiveLabelSize) {
-        return NavLabelFit(
-          fontSize: size,
-          lines: broken,
-          slots: slotWidths(needs, total),
-        );
-      }
-      size -= .25;
-    }
-  }
-
-  /// The track holds the icon, the gap and every label line; never shorter
-  /// than the usual track, so normal text sizes look exactly as before.
-  @visibleForTesting
-  static double trackHeightFor(NavLabelFit fit, TextScaler textScaler) {
-    final line = textScaler.scale(fit.fontSize) * 1.1;
-    final content = 23 + 4 + fit.maxLines * line + 2;
-    return math.max(_trackHeight, content.ceilToDouble());
-  }
-
-  /// Splits [total] between tabs. Equal while every tab's [needs] fits its
-  /// share; otherwise a tab that needs more keeps exactly its need and the
-  /// rest share what is left equally. When even that cannot fit (very large
-  /// text), tabs stay equal and the label ellipsises; its full name stays in
-  /// the tab's semantics label and tooltip.
-  @visibleForTesting
-  static List<double> slotWidths(List<double> needs, double total) {
-    final n = needs.length;
-    final equal = List<double>.filled(n, total / n);
-    if (needs.every((w) => w <= total / n)) return equal;
-    if (needs.fold(0.0, (a, b) => a + b) >= total) return equal;
-    final fixed = List<bool>.filled(n, false);
-    while (true) {
-      var remaining = total;
-      var free = 0;
-      for (var i = 0; i < n; i++) {
-        if (fixed[i]) {
-          remaining -= needs[i];
-        } else {
-          free++;
-        }
-      }
-      final share = remaining / free;
-      var changed = false;
-      for (var i = 0; i < n; i++) {
-        if (!fixed[i] && needs[i] > share) {
-          fixed[i] = true;
-          changed = true;
-        }
-      }
-      if (!changed) {
-        return [for (var i = 0; i < n; i++) fixed[i] ? needs[i] : share];
-      }
-    }
+    );
   }
 }
 
@@ -1164,21 +1396,11 @@ class _TwonDrawerState extends State<TwonDrawer>
             enter(
               _group(c, 'Settings & privacy', Icons.settings_outlined, [
                 ('/settings', 'All settings', Icons.tune_rounded),
+                ('/settings/security', 'Security', Icons.lock_outline_rounded),
                 (
-                  '/settings/preferences',
-                  'Notifications & privacy',
-                  Icons.shield_outlined,
-                ),
-                ('/settings/password', 'Password', Icons.lock_outline_rounded),
-                (
-                  '/settings/2fa',
-                  'Two-step verification',
-                  Icons.verified_user_outlined,
-                ),
-                (
-                  '/settings/sessions',
-                  'Signed-in devices',
-                  Icons.devices_outlined,
+                  '/settings/blocked',
+                  'Blocked accounts',
+                  Icons.person_off_outlined,
                 ),
               ]),
             ),

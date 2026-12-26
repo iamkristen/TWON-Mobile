@@ -195,6 +195,9 @@ void main() {
           final h = ClansHarness()
             ..me = (_) async => ok(mine('c-own', name, title: 'Alpha'));
           await h.mount(tester, width: 320, scale: 2);
+          await explore(
+            tester,
+          ); // members land on their clan; open the directory
           expect(tester.takeException(), isNull);
           final text = tester.renderObject<RenderParagraph>(
             find.descendant(of: shortcut, matching: find.text('$name · Alpha')),
@@ -217,6 +220,7 @@ void main() {
       final h = ClansHarness()
         ..me = (_) async => ok(mine('c-own', long, title: 'Alpha'));
       await h.mount(tester, width: 320);
+      await explore(tester); // members land on their clan; open the directory
       final text = tester.renderObject<RenderParagraph>(
         find.descendant(of: shortcut, matching: find.text('$long · Alpha')),
       );
@@ -231,6 +235,7 @@ void main() {
       final h = ClansHarness()
         ..me = (_) async => ok(mine('c-own', seeded, title: 'Alpha'));
       await h.mount(tester, width: 320, scale: 2);
+      await explore(tester); // members land on their clan; open the directory
       await tester.tap(shortcut);
       await tester.pumpAndSettle();
       final page = tester.widget<ClanPage>(find.byType(ClanPage));
@@ -255,14 +260,17 @@ void main() {
           ..me = (_) async =>
               ok(mine('c-own', 'Kathmandu Creators', title: 'Alpha'));
         await h.mount(tester);
+        await explore(tester); // members land on their clan; open the directory
         await tester.tap(shortcut);
         await tester.pumpAndSettle();
         final heading = tester.getSemantics(find.text('Kathmandu Creators'));
         expect(heading.getSemanticsData().flagsCollection.isHeader, isTrue);
         expect(heading.label, 'Kathmandu Creators');
         expect(heading.getSemanticsData().flagsCollection.isImage, isFalse);
-        final details = tester.getSemantics(find.text('3 members · NP'));
-        expect(details.label, '3 members · NP');
+        final details = tester.getSemantics(
+          find.byKey(const ValueKey('clan-hero-meta')),
+        );
+        expect(details.label, contains('Level'));
         expect(details.getSemanticsData().flagsCollection.isHeader, isFalse);
         expect(tester.getSemantics(find.text('About')).label, 'About');
         // Read in visual order: nothing is spoken before the heading (a group
@@ -277,8 +285,16 @@ void main() {
           return true;
         });
         expect(order.indexOf(heading.id), lessThan(order.indexOf(details.id)));
-        for (final action in ['Join clan', 'Report clan']) {
-          final node = tester.getSemantics(find.text(action));
+        for (final (action, finder) in [
+          (
+            'Join',
+            find.textContaining(
+              RegExp(r'^(Join clan|Request to join|Invite only)$'),
+            ),
+          ),
+          ('More clan actions', find.byTooltip('More clan actions')),
+        ]) {
+          final node = tester.getSemantics(finder);
           expect(
             node.getSemanticsData().flagsCollection.isButton,
             isTrue,
@@ -302,6 +318,7 @@ void main() {
       final h = ClansHarness()
         ..me = (_) async => ok(mine('c-logo', 'Banner Pack', title: 'Alpha'));
       await h.mount(tester);
+      await explore(tester); // members land on their clan; open the directory
       // Only the clan's own page has the banner (a loading network image never
       // settles, so pump a bounded number of frames from here on).
       directory.add({
@@ -311,7 +328,17 @@ void main() {
       addTearDown(() => directory.removeWhere((c) => c['id'] == 'c-logo'));
       await tester.tap(shortcut);
       await ClansHarness.steps(tester);
+      // Only the logo tile shows the clan's picture (the banner is its colour); decorative.
       expect(find.byType(BrandImage), findsOneWidget);
+      for (final image in find.byType(BrandImage).evaluate()) {
+        expect(
+          find.ancestor(
+            of: find.byWidget(image.widget),
+            matching: find.byType(ExcludeSemantics),
+          ),
+          findsWidgets,
+        );
+      }
       // In tests the network image cannot load, so its image role (seen on the
       // emulator as one page-sized ImageView) never appears; assert the banner
       // is excluded from semantics directly.

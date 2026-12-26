@@ -201,10 +201,13 @@ void main() {
       ],
       child: MaterialApp(theme: twonTheme(Brightness.light), home: const Scaffold(body: SettingsPage())),
     ));
+    await t.pump();
+    await t.scrollUntilVisible(find.text('Request account deletion'), 200, scrollable: find.byType(Scrollable).first);
     final scheme = twonTheme(Brightness.light).colorScheme;
-    final title = t.widget<Text>(find.text('Account deletion'));
+    final title = t.widget<Text>(find.text('Request account deletion'));
     expect(title.style?.color, scheme.error);
-    expect(t.widget<Text>(find.text('Password')).style?.color, isNull);
+    await t.scrollUntilVisible(find.text('Security'), -200, scrollable: find.byType(Scrollable).first);
+    expect(t.widget<Text>(find.text('Security')).style?.color, isNull);
     expect(find.text('Dark'), findsOneWidget);
     expect(find.text('dark'), findsNothing);
   });

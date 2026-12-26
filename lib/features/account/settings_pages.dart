@@ -2,239 +2,991 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import '../../core/device_time_zone.dart';
 import '../../core/models.dart';
 import '../../core/theme.dart';
 import '../../shared/widgets.dart';
 import '../../shared/forms.dart';
 import '../auth/auth_cubit.dart';
 
-class SettingsPage extends StatelessWidget {
+/// Settings, aligned with the WebApp Settings page (its sections, names and
+/// order), built from native rows. Shared settings are read from and saved to
+/// `users/me` (the same `preferences` the WebApp uses); each change is saved
+/// on its own, as on the web, and the screen refreshes the profile when it
+/// opens so changes made on another device show up.
+///
+/// Not shown on Mobile, by design:
+/// * "In-app Alerts" (`inApp`) and "Messages" (`messages`): on the WebApp they
+///   only control its pop-up alerts and sounds; Mobile has neither and the
+///   server does not use them. Their stored values are never sent from here.
+/// * "Notifications on this browser": a per-browser push subscription; this
+///   app has no device push yet.
+class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
   @override
-  Widget build(BuildContext c) => ListView(
-    padding: const EdgeInsets.all(16),
-    children: [
-      const PageHeading('Settings', ''),
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: BlocBuilder<ThemeCubit, ThemeMode>(
-            builder: (d, mode) => DropdownButtonFormField<ThemeMode>(
-              initialValue: mode,
-              decoration: const InputDecoration(labelText: 'Appearance'),
-              items: ThemeMode.values
-                  .map(
-                    (v) => DropdownMenuItem(
-                      value: v,
-                      child: Text(
-                        v.name[0].toUpperCase() + v.name.substring(1),
-                      ),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (v) => d.read<ThemeCubit>().change(v!),
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+enum _SaveState { idle, saving }
+
+class _SettingsPageState extends State<SettingsPage>
+    with WidgetsBindingObserver {
+  /// Values chosen here and not yet confirmed by the server, as
+  /// `group.key` -> value, so a switch moves at once and stays put.
+  final Map<String, Object?> _pending = {};
+  _SaveState _save = _SaveState.idle;
+  int _decisions = 0;
+
+  /// The device's IANA time zone: the starting quiet-hours zone when none is
+  /// saved, as on the WebApp (which uses the browser's). Read only; opening
+  /// this page never saves it.
+  String? _deviceZone;
+  bool _deviceZoneRead = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // Another device may have changed something since the session was saved.
+    context.read<AuthCubit>().refreshProfile();
+    _loadDecisions();
+    _readDeviceZone();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// The device's zone may have changed while the app was in the background.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _readDeviceZone();
+  }
+
+  Future<void> _readDeviceZone() async {
+    final zone = await DeviceTimeZone.read();
+    if (mounted) {
+      setState(() {
+        _deviceZone = zone;
+        _deviceZoneRead = true;
+      });
+    }
+  }
+
+  /// CHAT-2: like the WebApp, the decisions entry appears only when there are some.
+  Future<void> _loadDecisions() async {
+    try {
+      final rows = await repository(context).request('moderation/mine');
+      if (mounted && rows is List) setState(() => _decisions = rows.length);
+    } catch (_) {
+      // Optional entry: without the list it simply stays hidden.
+    }
+  }
+
+  Future<void> _update(String group, String key, Object? value) async {
+    final api = repository(context);
+    final auth = context.read<AuthCubit>();
+    setState(() {
+      _pending['$group.$key'] = value;
+      _save = _SaveState.saving;
+    });
+    try {
+      await api.request(
+        'users/me',
+        method: 'PATCH',
+        body: {
+          'preferences': {
+            group: {key: value},
+          },
+        },
+      );
+      await auth.refreshProfile();
+      if (!mounted) return;
+      setState(() {
+        _pending.remove('$group.$key');
+        _save = _SaveState.idle;
+      });
+      notice(context, 'Settings saved.');
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _pending.remove('$group.$key');
+        _save = _SaveState.idle;
+      });
+      notice(
+        context,
+        error is AppFailure
+            ? error.message
+            : 'Unable to save. Please try again.',
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext c) => BlocBuilder<AuthCubit, AuthState>(
+    builder: (c, auth) {
+      final user = auth.user ?? const <String, dynamic>{};
+      final prefs = asJson(user['preferences']);
+      Object? pref(String group, String key, Object? fallback) {
+        if (_pending.containsKey('$group.$key')) return _pending['$group.$key'];
+        return asJson(prefs[group])[key] ?? fallback;
+      }
+
+      final busy = _save == _SaveState.saving;
+      final quiet = asJson(pref('notifications', 'quietHours', null));
+      final quietOn = quiet['enabled'] == true;
+      // A saved zone is always kept; without one, the device's zone (or UTC
+      // when it cannot be read) is shown, and saved only with a change the
+      // user makes to quiet hours.
+      final savedZone = '${quiet['timezone'] ?? ''}'.trim();
+      final zone = savedZone.isNotEmpty
+          ? savedZone
+          : _deviceZone ?? DeviceTimeZone.fallback;
+      final String? zoneNote;
+      if (savedZone.isEmpty) {
+        zoneNote = _deviceZone != null
+            ? 'This device’s time zone'
+            : _deviceZoneRead
+            ? 'This device’s time zone is unavailable; using UTC'
+            : null;
+      } else {
+        zoneNote = _deviceZone != null && _deviceZone != savedZone
+            ? 'This device is set to $_deviceZone'
+            : null;
+      }
+      Json quietWith(Json patch) => {
+        'enabled': quietOn,
+        'start': quiet['start'] ?? '22:00',
+        'end': quiet['end'] ?? '07:00',
+        'timezone': zone,
+        ...patch,
+      };
+      final blocked = (user['blockedUserIds'] as List?)?.length ?? 0;
+      final verified = user['isIdentityVerified'] == true;
+      final email = '${user['email'] ?? ''}';
+      final deletionFor = '${user['accountDeletionScheduledFor'] ?? ''}';
+      final deletionPending =
+          deletionFor.isNotEmpty || user['accountDeletionRequestedAt'] != null;
+
+      return ListTileTheme(
+        data: _rowTheme(c),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+          children: [
+            const PageHeading('Settings', ''),
+            _Section(
+              title: 'Account',
+              children: [
+                _LinkRow(
+                  icon: Icons.edit_outlined,
+                  title: 'Edit profile',
+                  onTap: () => c.push('/profile/edit', extra: user),
+                ),
+                _InfoRow(
+                  icon: Icons.mail_outline_rounded,
+                  title: 'Email',
+                  value: email,
+                ),
+                _LinkRow(
+                  icon: Icons.lock_outline_rounded,
+                  title: 'Security',
+                  onTap: () => c.push('/settings/security'),
+                ),
+                _LinkRow(
+                  icon: verified
+                      ? Icons.verified_rounded
+                      : Icons.verified_user_outlined,
+                  iconColor: verified ? Colors.green.shade600 : null,
+                  title: 'Identity verification',
+                  value: verified ? 'Verified' : 'Not verified',
+                  onTap: () => c.push('/verification'),
+                ),
+              ],
             ),
+            _Section(
+              title: 'Appearance',
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Semantics(
+                    container: true,
+                    label: 'Theme on this device',
+                    child: BlocBuilder<ThemeCubit, ThemeMode>(
+                      builder: (d, mode) {
+                        // At large text sizes the labels need the room the
+                        // icons take, so "System" never breaks mid-word.
+                        final roomy = !_largeText(d);
+                        ButtonSegment<ThemeMode> segment(
+                          ThemeMode value,
+                          IconData icon,
+                          String label,
+                        ) => ButtonSegment(
+                          value: value,
+                          icon: roomy ? Icon(icon, size: 18) : null,
+                          label: Text(label, softWrap: false),
+                        );
+                        return SegmentedButton<ThemeMode>(
+                          showSelectedIcon: false,
+                          expandedInsets: EdgeInsets.zero,
+                          segments: [
+                            segment(
+                              ThemeMode.light,
+                              Icons.light_mode_outlined,
+                              'Light',
+                            ),
+                            segment(
+                              ThemeMode.dark,
+                              Icons.dark_mode_outlined,
+                              'Dark',
+                            ),
+                            segment(
+                              ThemeMode.system,
+                              Icons.brightness_auto_outlined,
+                              'System',
+                            ),
+                          ],
+                          selected: {mode},
+                          onSelectionChanged: (s) =>
+                              d.read<ThemeCubit>().change(s.first),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            _Section(
+              title: 'Notifications',
+              children: [
+                _SwitchRow(
+                  icon: Icons.alternate_email_rounded,
+                  title: 'Mentions',
+                  value: pref('notifications', 'mentions', true) == true,
+                  onChanged: busy
+                      ? null
+                      : (v) => _update('notifications', 'mentions', v),
+                ),
+              ],
+            ),
+            _Section(
+              title: 'Messages & privacy',
+              children: [
+                _SwitchRow(
+                  icon: Icons.notifications_none_rounded,
+                  title: 'Push notifications',
+                  value: pref('notifications', 'push', true) == true,
+                  onChanged: busy
+                      ? null
+                      : (v) => _update('notifications', 'push', v),
+                ),
+                _ChoiceRow(
+                  icon: Icons.visibility_outlined,
+                  title: 'Notification preview',
+                  sheetTitle: 'What a notification shows',
+                  note: 'Message text is never shown in a notification.',
+                  value: '${pref('notifications', 'pushPreview', 'generic')}',
+                  options: const {
+                    'generic': 'Only “New message”',
+                    'sender': 'Who it is from',
+                  },
+                  short: const {'generic': 'New message', 'sender': 'Sender'},
+                  enabled: !busy,
+                  onChanged: (v) => _update('notifications', 'pushPreview', v),
+                ),
+                _SwitchRow(
+                  icon: Icons.bedtime_outlined,
+                  title: 'Quiet hours',
+                  value: quietOn,
+                  onChanged: busy
+                      ? null
+                      : (v) => _update(
+                          'notifications',
+                          'quietHours',
+                          quietWith({'enabled': v}),
+                        ),
+                ),
+                if (quietOn) ...[
+                  _TimeRow(
+                    title: 'From',
+                    value: '${quiet['start'] ?? '22:00'}',
+                    enabled: !busy,
+                    onChanged: (v) => _update(
+                      'notifications',
+                      'quietHours',
+                      quietWith({'start': v}),
+                    ),
+                  ),
+                  _TimeRow(
+                    title: 'Until',
+                    value: '${quiet['end'] ?? '07:00'}',
+                    enabled: !busy,
+                    onChanged: (v) => _update(
+                      'notifications',
+                      'quietHours',
+                      quietWith({'end': v}),
+                    ),
+                  ),
+                  _TextRow(
+                    title: 'Time zone',
+                    value: zone,
+                    note: zoneNote,
+                    hint: 'For example Asia/Kathmandu or Europe/London.',
+                    enabled: !busy,
+                    onChanged: (v) => _update(
+                      'notifications',
+                      'quietHours',
+                      quietWith({'timezone': v}),
+                    ),
+                  ),
+                ],
+                _ChoiceRow(
+                  icon: Icons.circle_outlined,
+                  title: 'Online status',
+                  sheetTitle: 'Show that I am online (direct messages)',
+                  value: '${pref('privacy', 'showOnline', 'nobody')}',
+                  options: const {
+                    'nobody': 'Nobody',
+                    'following': 'People I follow',
+                    'everyone': 'Everyone I chat with',
+                  },
+                  short: const {
+                    'nobody': 'Nobody',
+                    'following': 'Following',
+                    'everyone': 'Everyone',
+                  },
+                  enabled: !busy,
+                  onChanged: (v) => _update('privacy', 'showOnline', v),
+                ),
+                _SwitchRow(
+                  icon: Icons.keyboard_outlined,
+                  title: 'Typing indicator',
+                  value: pref('privacy', 'showTyping', false) == true,
+                  onChanged: busy
+                      ? null
+                      : (v) => _update('privacy', 'showTyping', v),
+                ),
+              ],
+            ),
+            if (_decisions > 0)
+              _Section(
+                title: 'Chat moderation decisions',
+                children: [
+                  _LinkRow(
+                    icon: Icons.gavel_rounded,
+                    title: _decisions == 1
+                        ? '1 decision about your messages'
+                        : '$_decisions decisions about your messages',
+                    onTap: () async {
+                      await c.push('/settings/moderation');
+                      _loadDecisions();
+                    },
+                  ),
+                ],
+              ),
+            _Section(
+              title: 'Privacy',
+              children: [
+                _SwitchRow(
+                  icon: Icons.location_on_outlined,
+                  title: 'Show location',
+                  value: pref('privacy', 'showLocation', true) == true,
+                  onChanged: busy
+                      ? null
+                      : (v) => _update('privacy', 'showLocation', v),
+                ),
+                _ChoiceRow(
+                  icon: Icons.chat_bubble_outline_rounded,
+                  title: 'Who can message me',
+                  note: 'Your existing conversations are not affected.',
+                  value: '${pref('privacy', 'whoCanMessage', 'everyone')}',
+                  options: const {
+                    'everyone': 'Everyone',
+                    'following': 'People I follow (others send a request)',
+                    'nobody': 'Nobody new',
+                  },
+                  short: const {
+                    'everyone': 'Everyone',
+                    'following': 'Following',
+                    'nobody': 'Nobody new',
+                  },
+                  enabled: !busy,
+                  onChanged: (v) => _update('privacy', 'whoCanMessage', v),
+                ),
+                _SwitchRow(
+                  icon: Icons.leaderboard_outlined,
+                  title: 'Show on leaderboards',
+                  value: pref('ranking', 'public', false) == true,
+                  onChanged: busy
+                      ? null
+                      : (v) => _update('ranking', 'public', v),
+                ),
+                _LinkRow(
+                  icon: Icons.person_off_outlined,
+                  title: 'Blocked accounts',
+                  value: blocked > 0 ? '$blocked' : null,
+                  onTap: () => c.push('/settings/blocked'),
+                ),
+              ],
+            ),
+            _Section(
+              title: 'Help',
+              children: [
+                _LinkRow(
+                  icon: Icons.help_outline_rounded,
+                  title: 'Help & support',
+                  onTap: () => c.push('/support'),
+                ),
+              ],
+            ),
+            _Section(
+              title: 'Danger zone',
+              danger: true,
+              children: [
+                _LinkRow(
+                  icon: Icons.logout_rounded,
+                  title: 'Sign out',
+                  danger: true,
+                  onTap: () async {
+                    final auth = c.read<AuthCubit>();
+                    if (await confirm(
+                      c,
+                      'Sign out',
+                      'Sign out of TWON on this device?',
+                    )) {
+                      await auth.logout();
+                    }
+                  },
+                ),
+                _LinkRow(
+                  icon: Icons.person_remove_outlined,
+                  title: deletionPending
+                      ? 'Cancel deletion request'
+                      : 'Request account deletion',
+                  subtitle: deletionPending
+                      ? (deletionFor.isEmpty
+                            ? 'Scheduled for deletion'
+                            : 'Review after ${dateLabel(deletionFor)}')
+                      : null,
+                  danger: true,
+                  onTap: () => c.push('/settings/deletion'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// Compact rows: 52 dp minimum (never a fixed height, so large text grows the
+/// row instead of clipping it), 20 dp muted leading icons, 16 dp insets.
+ListTileThemeData _rowTheme(BuildContext c) {
+  final scheme = Theme.of(c).colorScheme;
+  return ListTileThemeData(
+    minTileHeight: 52,
+    minVerticalPadding: 8,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+    horizontalTitleGap: 14,
+    minLeadingWidth: 20,
+    iconColor: scheme.onSurfaceVariant,
+    titleTextStyle: Theme.of(
+      c,
+    ).textTheme.bodyLarge?.copyWith(color: scheme.onSurface, height: 1.3),
+    subtitleTextStyle: Theme.of(
+      c,
+    ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+  );
+}
+
+/// Large text or a narrow screen: short values move under the title instead
+/// of squeezing it from the right.
+bool _largeText(BuildContext c) =>
+    MediaQuery.textScalerOf(c).scale(14) > 14 * 1.3;
+
+bool _stackValue(BuildContext c) =>
+    _largeText(c) || MediaQuery.sizeOf(c).width < 360;
+
+/// A muted value beside the trailing glyph, or nothing when it is stacked.
+Widget _trailing(BuildContext c, String? value, IconData glyph, Color? tint) {
+  final scheme = Theme.of(c).colorScheme;
+  final icon = Icon(glyph, size: 20, color: tint ?? scheme.onSurfaceVariant);
+  if (value == null || value.isEmpty || _stackValue(c)) return icon;
+  return Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(c).width * .34),
+        child: Text(
+          value,
+          textAlign: TextAlign.end,
+          style: Theme.of(c).textTheme.bodyMedium?.copyWith(
+            color: scheme.onSurfaceVariant,
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
       ),
-      Card(
-        child: Column(
-          children:
-              [
-                (
-                  Icons.gavel_rounded,
-                  'Chat moderation decisions',
-                  '/settings/moderation',
+      const SizedBox(width: 4),
+      icon,
+    ],
+  );
+}
+
+/// A titled group of rows: a small muted heading over one card.
+class _Section extends StatelessWidget {
+  const _Section({
+    required this.title,
+    required this.children,
+    this.danger = false,
+  });
+  final String title;
+  final List<Widget> children;
+  final bool danger;
+  @override
+  Widget build(BuildContext c) {
+    final scheme = Theme.of(c).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            // Its own node, so the heading is not merged with the rows below.
+            child: Semantics(
+              container: true,
+              header: true,
+              child: Text(
+                title,
+                style: Theme.of(c).textTheme.labelLarge?.copyWith(
+                  color: danger ? scheme.error : scheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
                 ),
-                (
-                  Icons.notifications_outlined,
-                  'Notifications & privacy',
-                  '/settings/preferences',
-                ),
-                (Icons.lock_outline, 'Password', '/settings/password'),
-                (
-                  Icons.verified_user_outlined,
-                  'Two-step verification',
-                  '/settings/2fa',
-                ),
-                (
-                  Icons.devices_outlined,
-                  'Signed-in devices',
-                  '/settings/sessions',
-                ),
-                (Icons.support_agent, 'Support', '/support'),
-                (
-                  Icons.person_remove_outlined,
-                  'Account deletion',
-                  '/settings/deletion',
-                ),
-              ].map((row) {
-                // Account deletion is destructive: shown in the error
-                // colour so it never reads like an ordinary setting.
-                final danger = row.$3 == '/settings/deletion';
-                final color = danger ? Theme.of(c).colorScheme.error : null;
-                return ListTile(
-                  leading: Icon(row.$1, color: color),
-                  title: Text(row.$2, style: TextStyle(color: color)),
-                  trailing: Icon(Icons.chevron_right, color: color),
-                  onTap: () => c.push(row.$3),
-                );
-              }).toList(),
-        ),
+              ),
+            ),
+          ),
+          Card(
+            margin: EdgeInsets.zero,
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                for (var i = 0; i < children.length; i++) ...[
+                  if (i > 0) const Divider(height: 1, indent: 50, endIndent: 0),
+                  children[i],
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
-      ActionButton(
-        label: 'Sign out',
-        tonal: true,
-        confirmation: 'Sign out of TWON on this device?',
-        action: () => c.read<AuthCubit>().logout(),
+    );
+  }
+}
+
+class _LinkRow extends StatelessWidget {
+  const _LinkRow({
+    required this.icon,
+    required this.title,
+    required this.onTap,
+    this.value,
+    this.subtitle,
+    this.iconColor,
+    this.danger = false,
+  });
+  final IconData icon;
+  final String title;
+
+  /// A short status shown at the end of the row (under the title when the
+  /// text is large).
+  final String? value;
+
+  /// Essential status only, always under the title.
+  final String? subtitle;
+  final Color? iconColor;
+  final bool danger;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext c) {
+    final color = danger ? Theme.of(c).colorScheme.error : null;
+    final stacked = value != null && value!.isNotEmpty && _stackValue(c);
+    final below = subtitle ?? (stacked ? value : null);
+    return ListTile(
+      leading: Icon(icon, size: 20, color: iconColor ?? color),
+      title: Text(title, style: TextStyle(color: color)),
+      subtitle: below == null ? null : Text(below),
+      trailing: _trailing(c, value, Icons.chevron_right_rounded, null),
+      onTap: onTap,
+    );
+  }
+}
+
+class _InfoRow extends StatelessWidget {
+  const _InfoRow({
+    required this.icon,
+    required this.title,
+    required this.value,
+  });
+  final IconData icon;
+  final String title, value;
+  @override
+  Widget build(BuildContext c) => ListTile(
+    leading: Icon(icon, size: 20),
+    title: Text(title),
+    subtitle: value.isEmpty ? null : Text(value),
+  );
+}
+
+class _SwitchRow extends StatelessWidget {
+  const _SwitchRow({
+    required this.icon,
+    required this.title,
+    required this.value,
+    required this.onChanged,
+  });
+  final IconData icon;
+  final String title;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  @override
+  Widget build(BuildContext c) => SwitchListTile(
+    secondary: Icon(icon, size: 20),
+    title: Text(title),
+    value: value,
+    onChanged: onChanged,
+  );
+}
+
+/// One choice from a short list, picked in a bottom sheet. The row shows a
+/// short label; the sheet carries the full wording and any note.
+class _ChoiceRow extends StatelessWidget {
+  const _ChoiceRow({
+    required this.icon,
+    required this.title,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+    this.short = const {},
+    this.sheetTitle,
+    this.enabled = true,
+    this.note,
+  });
+  final IconData icon;
+  final String title, value;
+  final String? sheetTitle, note;
+  final Map<String, String> options, short;
+  final bool enabled;
+  final ValueChanged<String> onChanged;
+  @override
+  Widget build(BuildContext c) {
+    final key = options.containsKey(value) ? value : options.keys.first;
+    final label = short[key] ?? options[key]!;
+    final stacked = _stackValue(c);
+    return ListTile(
+      enabled: enabled,
+      leading: Icon(icon, size: 20),
+      title: Text(title),
+      subtitle: stacked ? Text(label) : null,
+      trailing: _trailing(c, label, Icons.unfold_more_rounded, null),
+      onTap: () async {
+        final picked = await showModalBottomSheet<String>(
+          context: c,
+          showDragHandle: true,
+          builder: (s) => SafeArea(
+            child: RadioGroup<String>(
+              groupValue: value,
+              onChanged: (v) => Navigator.pop(s, v),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            sheetTitle ?? title,
+                            style: Theme.of(s).textTheme.titleMedium,
+                          ),
+                        ),
+                        if (note != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            note!,
+                            style: Theme.of(s).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(s).colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  for (final o in options.entries)
+                    RadioListTile<String>(value: o.key, title: Text(o.value)),
+                ],
+              ),
+            ),
+          ),
+        );
+        if (picked != null && picked != value) onChanged(picked);
+      },
+    );
+  }
+}
+
+/// Indented under Quiet hours, aligned with the row titles above.
+const _subRowPadding = EdgeInsets.only(left: 50, right: 16);
+
+class _TimeRow extends StatelessWidget {
+  const _TimeRow({
+    required this.title,
+    required this.value,
+    required this.onChanged,
+    this.enabled = true,
+  });
+  final String title, value;
+  final bool enabled;
+  final ValueChanged<String> onChanged;
+  @override
+  Widget build(BuildContext c) => ListTile(
+    enabled: enabled,
+    contentPadding: _subRowPadding,
+    title: Text(title),
+    trailing: Text(
+      value,
+      style: Theme.of(c).textTheme.bodyLarge?.copyWith(
+        fontWeight: FontWeight.w600,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    ),
+    onTap: () async {
+      final parts = value.split(':');
+      final picked = await showTimePicker(
+        context: c,
+        initialTime: TimeOfDay(
+          hour: int.tryParse(parts.first) ?? 22,
+          minute: int.tryParse(parts.length > 1 ? parts[1] : '') ?? 0,
+        ),
+        builder: (d, child) => MediaQuery(
+          data: MediaQuery.of(d).copyWith(alwaysUse24HourFormat: true),
+          child: child!,
+        ),
+      );
+      if (picked == null) return;
+      String two(int n) => n.toString().padLeft(2, '0');
+      final next = '${two(picked.hour)}:${two(picked.minute)}';
+      if (next != value) onChanged(next);
+    },
+  );
+}
+
+class _TextRow extends StatelessWidget {
+  const _TextRow({
+    required this.title,
+    required this.value,
+    required this.onChanged,
+    this.hint,
+    this.note,
+    this.enabled = true,
+  });
+  final String title, value;
+  final String? hint;
+
+  /// Where the value comes from, when that is not obvious (a second line).
+  final String? note;
+  final bool enabled;
+  final ValueChanged<String> onChanged;
+  @override
+  Widget build(BuildContext c) => ListTile(
+    enabled: enabled,
+    contentPadding: _subRowPadding,
+    title: Text(title),
+    subtitle: Text(note == null ? value : '$value\n$note'),
+    trailing: const Icon(Icons.edit_outlined, size: 20),
+    onTap: () async {
+      final next = await showDialog<String>(
+        context: c,
+        builder: (_) => _TextDialog(title: title, value: value, hint: hint),
+      );
+      if (next != null && next.isNotEmpty && next != value) onChanged(next);
+    },
+  );
+}
+
+class _TextDialog extends StatefulWidget {
+  const _TextDialog({required this.title, required this.value, this.hint});
+  final String title, value;
+  final String? hint;
+  @override
+  State<_TextDialog> createState() => _TextDialogState();
+}
+
+class _TextDialogState extends State<_TextDialog> {
+  late final text = TextEditingController(text: widget.value);
+  @override
+  void dispose() {
+    text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext c) => AlertDialog(
+    title: Text(widget.title),
+    content: TextField(
+      controller: text,
+      autofocus: true,
+      maxLength: 64,
+      decoration: InputDecoration(helperText: widget.hint),
+      onSubmitted: (v) => Navigator.pop(c, v.trim()),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(c),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(c, text.text.trim()),
+        child: const Text('Save'),
       ),
     ],
   );
 }
 
-class PreferencesPage extends StatelessWidget {
-  const PreferencesPage({super.key});
+/// The WebApp's Security page as a native hub: password, two-factor
+/// authentication and login activity, each on its own screen.
+class SecurityPage extends StatelessWidget {
+  const SecurityPage({super.key});
   @override
-  Widget build(BuildContext c) => ResourcePanel(
-    path: 'users/me',
-    builder: (d, user, r) {
-      final prefs = user.object('preferences');
-      final n = asJson(prefs['notifications']), p = asJson(prefs['privacy']);
-      final ranking = asJson(prefs['ranking']);
-      final quiet = asJson(n['quietHours']);
-      return FeatureForm(
-        title: 'Notifications & privacy',
-
-        fields: [
-          // D-N5: no "In-app notifications" switch here. The shared `inApp`
-          // preference only controls WebApp pop-up alerts (Mobile has none), so
-          // it is not shown or sent from Mobile; its stored value is kept.
-          FieldSpec(
-            'mentions',
-            'Mentions',
-            kind: FieldKind.toggle,
-            initial: n['mentions'] ?? true,
-          ),
-          FieldSpec(
-            'messages',
-            'Messages',
-            kind: FieldKind.toggle,
-            initial: n['messages'] ?? true,
-          ),
-          // CHAT-5: push for messages. A notification never shows message text.
-          FieldSpec(
-            'push',
-            'Push notifications for messages',
-            kind: FieldKind.toggle,
-            initial: n['push'] ?? true,
-          ),
-          FieldSpec(
-            'pushPreview',
-            'What a notification shows',
-            kind: FieldKind.select,
-            options: const ['generic', 'sender'],
-            initial: n['pushPreview'] ?? 'generic',
-            hint: 'generic: only "New message". sender: who it is from.',
-          ),
-          FieldSpec(
-            'quietEnabled',
-            'Quiet hours',
-            kind: FieldKind.toggle,
-            initial: quiet['enabled'] == true,
-          ),
-          FieldSpec(
-            'quietStart',
-            'Quiet from (HH:MM)',
-            initial: quiet['start'] ?? '22:00',
-            maxLength: 5,
-          ),
-          FieldSpec(
-            'quietEnd',
-            'Quiet until (HH:MM)',
-            initial: quiet['end'] ?? '07:00',
-            maxLength: 5,
-          ),
-          FieldSpec(
-            'quietZone',
-            'Time zone',
-            initial: quiet['timezone'] ?? 'Asia/Kathmandu',
-            maxLength: 64,
-            hint: 'For example Asia/Kathmandu or Europe/London.',
-          ),
-          FieldSpec(
-            'showOnline',
-            'Show that I am online (direct messages)',
-            kind: FieldKind.select,
-            options: const ['nobody', 'following', 'everyone'],
-            initial: p['showOnline'] ?? 'nobody',
-            hint:
-                'Off unless you choose; you only see others\' if you share yours.',
-          ),
-          FieldSpec(
-            'showTyping',
-            'Show when I am typing',
-            kind: FieldKind.toggle,
-            initial: p['showTyping'] == true,
-          ),
-          FieldSpec(
-            'showLocation',
-            'Show location on my profile',
-            kind: FieldKind.toggle,
-            initial: p['showLocation'] ?? true,
-          ),
-          // CHAT-2: existing conversations are not affected.
-          FieldSpec(
-            'whoCanMessage',
-            'Who can message me',
-            kind: FieldKind.select,
-            options: const ['everyone', 'following', 'nobody'],
-            initial: p['whoCanMessage'] ?? 'everyone',
-            hint:
-                'Following: people you follow; others send a request. Nobody: no one new.',
-          ),
-          // G3 (handoff B): off by default; off hides you from leaderboards
-          // and your total from others at once.
-          FieldSpec(
-            'rankingPublic',
-            'Show me on public leaderboards and show my Pack Points on my profile',
-            kind: FieldKind.toggle,
-            initial: ranking['public'] == true,
-            hint:
-                'When off, you are hidden from leaderboards and others see your points as private.',
-          ),
-        ],
-        submit: (v) => repository(c).request(
-          'users/me',
-          method: 'PATCH',
-          body: {
-            'preferences': {
-              'notifications': {
-                'mentions': v['mentions'],
-                'messages': v['messages'],
-                'push': v['push'],
-                'pushPreview': v['pushPreview'],
-                'quietHours': {
-                  'enabled': v['quietEnabled'] == true,
-                  'start': '${v['quietStart']}'.trim(),
-                  'end': '${v['quietEnd']}'.trim(),
-                  'timezone': '${v['quietZone']}'.trim(),
-                },
-              },
-              'privacy': {
-                'showLocation': v['showLocation'],
-                'whoCanMessage': v['whoCanMessage'],
-                'showOnline': v['showOnline'],
-                'showTyping': v['showTyping'],
-              },
-              'ranking': {'public': v['rankingPublic'] == true},
-            },
-          },
+  Widget build(BuildContext c) => BlocBuilder<AuthCubit, AuthState>(
+    builder: (c, auth) {
+      final twoFactor = auth.user?['twoFactorEnabled'];
+      return ListTileTheme(
+        data: _rowTheme(c),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+          children: [
+            const PageHeading(
+              'Security',
+              'Password, two-factor authentication, login activity',
+            ),
+            _Section(
+              title: 'Sign-in protection',
+              children: [
+                _LinkRow(
+                  icon: Icons.password_rounded,
+                  title: 'Change password',
+                  subtitle: 'Your other sessions will be signed out',
+                  onTap: () => c.push('/settings/password'),
+                ),
+                _LinkRow(
+                  icon: Icons.shield_outlined,
+                  title: 'Two-factor authentication',
+                  value: switch (twoFactor) {
+                    true => 'On',
+                    false => 'Off',
+                    _ => null,
+                  },
+                  subtitle: twoFactor is bool
+                      ? null
+                      : 'Protect your account with an authenticator app',
+                  onTap: () => c.push('/settings/2fa'),
+                ),
+                _LinkRow(
+                  icon: Icons.devices_outlined,
+                  title: 'Login activity',
+                  subtitle: 'See and sign out devices that use your account',
+                  onTap: () => c.push('/settings/sessions'),
+                ),
+              ],
+            ),
+          ],
         ),
-        onSuccess: (_) {
-          c.read<AuthCubit>().refreshProfile();
-          notice(c, 'Preferences saved.');
-        },
       );
+    },
+  );
+}
+
+/// SEC-BLOCK-1: people I have blocked, from `GET users/me/blocked-users`,
+/// each unblocked with `DELETE users/me/blocked-users/:id` after a confirmation.
+class BlockedAccountsPage extends StatefulWidget {
+  const BlockedAccountsPage({super.key});
+  @override
+  State<BlockedAccountsPage> createState() => _BlockedAccountsPageState();
+}
+
+class _BlockedAccountsPageState extends State<BlockedAccountsPage> {
+  final _reload = ValueNotifier(0);
+  @override
+  void dispose() {
+    _reload.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext c) => CollectionView(
+    path: 'users/me/blocked-users',
+    reload: _reload,
+    empty:
+        'You haven’t blocked anyone. When you block someone from their profile, they’ll appear here so you can unblock them later.',
+    header: const PageHeading(
+      'Blocked accounts',
+      'People you block can’t find your profile, see your posts or message you. They aren’t told when you block or unblock them.',
+    ),
+    builder: (d, account, refresh) {
+      final unavailable = account.flag('unavailable');
+      final name = account.text('fullName').isNotEmpty
+          ? account.text('fullName')
+          : account.text('handle').isNotEmpty
+          ? '@${account.text('handle')}'
+          : 'Unavailable account';
+      return Card(
+        child: ListTile(
+          leading: MemberAvatar(account.data),
+          title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
+          subtitle: account.text('handle').isEmpty || unavailable
+              ? (unavailable ? const Text('Account unavailable') : null)
+              : Text('@${account.text('handle')}'),
+          trailing: _UnblockButton(
+            id: account.id,
+            name: name,
+            unavailable: unavailable,
+            onDone: () {
+              _reload.value++;
+              c.read<AuthCubit>().refreshProfile();
+            },
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class _UnblockButton extends StatelessWidget {
+  const _UnblockButton({
+    required this.id,
+    required this.name,
+    required this.unavailable,
+    required this.onDone,
+  });
+  final String id, name;
+  final bool unavailable;
+  final VoidCallback onDone;
+  @override
+  Widget build(BuildContext c) => ActionButton(
+    semanticLabel: 'Unblock $name',
+    label: 'Unblock',
+    tonal: true,
+    confirmation: unavailable
+        ? 'This account isn’t available any more. Unblocking removes it from your list.'
+        : 'They’ll be able to find your profile and posts and message you again. They won’t be notified.',
+    action: () =>
+        repository(c).request('users/me/blocked-users/$id', method: 'DELETE'),
+    onSuccess: (_) {
+      notice(c, '$name unblocked');
+      onDone();
     },
   );
 }
@@ -290,7 +1042,7 @@ class SessionsPage extends StatelessWidget {
   Widget build(BuildContext c) => CollectionView(
     path: 'auth/sessions',
     header: const PageHeading(
-      'Signed-in devices',
+      'Login activity',
       'Remove access for any device you do not recognize.',
     ),
     builder: (d, s, r) => Card(
@@ -336,7 +1088,7 @@ class _TwoFactorPageState extends State<TwoFactorPage> {
       padding: const EdgeInsets.all(16),
       children: [
         const PageHeading(
-          'Two-step verification',
+          'Two-factor authentication',
           'Protect your account with an authenticator app.',
         ),
         if (recovery.isNotEmpty) ...[

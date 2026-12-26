@@ -14,6 +14,7 @@ import '../core/models.dart';
 import '../core/collection_cubit.dart';
 import '../core/responsive_media.dart';
 import '../core/theme.dart';
+import 'brand_logo.dart';
 import 'brand_motion.dart';
 import 'protected_image.dart';
 import 'post_video.dart';
@@ -80,6 +81,7 @@ class BrandImage extends StatelessWidget {
     this.width,
     this.fit = BoxFit.cover,
     this.onImageResult,
+    this.fallback,
   });
   final String url;
   final double height;
@@ -93,6 +95,9 @@ class BrandImage extends StatelessWidget {
   /// then shows the empty placeholder and is never fetched or played. When
   /// null (every other caller) the widget is unchanged.
   final ValueChanged<bool>? onImageResult;
+
+  /// Shown instead of the broken-image icon when the image can't be loaded.
+  final Widget? fallback;
   @override
   Widget build(BuildContext context) {
     final onResult = onImageResult;
@@ -143,7 +148,10 @@ class BrandImage extends StatelessWidget {
   String _sizedUrl(BuildContext context) {
     final media = MediaQuery.maybeOf(context);
     final logicalWidth = width ?? media?.size.width ?? 0;
-    return responsiveImageUrl(_src, logicalWidth * (media?.devicePixelRatio ?? 1));
+    return responsiveImageUrl(
+      _src,
+      logicalWidth * (media?.devicePixelRatio ?? 1),
+    );
   }
 
   Widget _network(BuildContext context, String imageUrl) =>
@@ -161,28 +169,31 @@ class BrandImage extends StatelessWidget {
           ),
         )
       : CachedNetworkImage(
-    imageUrl: imageUrl,
-    height: height,
-    width: width,
-    fit: fit,
-    // Task 14: decode near the displayed size, not the stored 2048 px.
-    memCacheWidth: decodeWidth(
-      width ?? MediaQuery.maybeOf(context)?.size.width ?? 0,
-      MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1,
-      cover: fit == BoxFit.cover,
-    ),
-    placeholder: (_, _) => SizedBox(
-      height: height,
-      child: const Center(child: CircularProgressIndicator()),
-    ),
-    // A variant that cannot be loaded falls back to the main image.
-    errorWidget: (_, _, _) => imageUrl != _src
-        ? _network(context, _src)
-        : SizedBox(
-            height: height,
-            child: const Center(child: Icon(Icons.broken_image_outlined)),
+          imageUrl: imageUrl,
+          height: height,
+          width: width,
+          fit: fit,
+          // Task 14: decode near the displayed size, not the stored 2048 px.
+          memCacheWidth: decodeWidth(
+            width ?? MediaQuery.maybeOf(context)?.size.width ?? 0,
+            MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1,
+            cover: fit == BoxFit.cover,
           ),
-  );
+          placeholder: (_, _) => SizedBox(
+            height: height,
+            child: const Center(child: CircularProgressIndicator()),
+          ),
+          // A variant that cannot be loaded falls back to the main image.
+          errorWidget: (_, _, _) => imageUrl != _src
+              ? _network(context, _src)
+              : fallback ??
+                    SizedBox(
+                      height: height,
+                      child: const Center(
+                        child: Icon(Icons.broken_image_outlined),
+                      ),
+                    ),
+        );
 }
 
 /// MX-1a: reports whether [BrandImage]'s image decoded. It listens to the same
@@ -297,8 +308,10 @@ class _MediaLinkTile extends StatelessWidget {
   final double? width;
   @override
   Widget build(BuildContext context) {
-    final video = RegExp(r'\.(mp4|mov|webm)$', caseSensitive: false)
-        .hasMatch(Uri.tryParse(url)?.path ?? url);
+    final video = RegExp(
+      r'\.(mp4|mov|webm)$',
+      caseSensitive: false,
+    ).hasMatch(Uri.tryParse(url)?.path ?? url);
     final label = video ? 'Play video' : 'Open file';
     return Semantics(
       button: true,
@@ -325,7 +338,12 @@ class _MediaLinkTile extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(video ? Icons.play_circle_outline : Icons.insert_drive_file_outlined, size: 40),
+                  Icon(
+                    video
+                        ? Icons.play_circle_outline
+                        : Icons.insert_drive_file_outlined,
+                    size: 40,
+                  ),
                   const SizedBox(height: 4),
                   ExcludeSemantics(child: Text(label)),
                 ],
@@ -418,13 +436,28 @@ class CollectionView extends StatelessWidget {
     this.reverse = false,
     this.emptyAsset,
     this.reload,
+    this.columns,
+    this.onRefresh,
+    this.loading,
   });
   final String path, empty;
+
+  /// Shown while the first page loads (default: the moon loader), e.g. post skeletons.
+  final Widget? loading;
+
+  /// Also run on pull-to-refresh, beside reloading the first page (e.g. a page header's data).
+  final Future<void> Function()? onRefresh;
   final Json query;
   final Widget Function(BuildContext, Entity, VoidCallback) builder;
   final Widget? header;
   final bool reverse;
   final String? emptyAsset;
+
+  /// Optional grid: the number of cards per row for the list's content width.
+  /// Rows are built lazily inside the same list, so paging, retry and refresh
+  /// behave exactly as for a plain list; cards in a row share one height.
+  final int Function(double width)? columns;
+  static const _gridGap = 12.0;
 
   /// Reloads the list from the first page whenever it notifies (N1-D).
   final Listenable? reload;
@@ -436,53 +469,116 @@ class CollectionView extends StatelessWidget {
       child: BlocBuilder<CollectionCubit, CollectionState>(
         builder: (c, state) {
           final cubit = c.read<CollectionCubit>();
-          return RefreshIndicator(
-            onRefresh: () => cubit.load(),
-            child: ListView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: const EdgeInsets.all(16),
-              physics: const AlwaysScrollableScrollPhysics(),
-              reverse: reverse,
-              children: [
-                ?header,
-                if (state.loading)
+          final items = state.items;
+          // A failed later page keeps what is loaded; its retry asks for that page again.
+          final pageError = state.error != null && items.isNotEmpty;
+          final before = <Widget>[
+            ?header,
+            if (state.loading)
+              loading ??
                   const Padding(
                     padding: EdgeInsets.all(32),
                     child: Center(child: MoonPulseLoader()),
                   ),
-                if (state.error != null)
-                  ErrorPanel(state.error!, retry: () => cubit.load()),
-                if (!state.loading && state.loaded && state.items.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: emptyAsset == null
-                        ? Text(
-                            empty,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: Theme.of(c).colorScheme.onSurfaceVariant,
-                            ),
-                          )
-                        : BrandEmptyState(
-                            asset: emptyAsset!,
-                            title: empty,
-                            message: '',
-                          ),
-                  ),
-                ...state.items.map(
-                  (e) => SubtleEntry(
+            if (state.error != null && !pageError)
+              ErrorPanel(state.error!, retry: () => cubit.load()),
+            if (!state.loading && state.loaded && items.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(32),
+                child: emptyAsset == null
+                    ? Text(
+                        empty,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Theme.of(c).colorScheme.onSurfaceVariant,
+                        ),
+                      )
+                    : BrandEmptyState(
+                        asset: emptyAsset!,
+                        title: empty,
+                        message: '',
+                      ),
+              ),
+          ];
+          final after = <Widget>[
+            if (pageError)
+              ErrorPanel(
+                state.error!,
+                retry: () => cubit.load(more: state.cursor != null),
+              ),
+            // Also the way on after the bounded auto-loading, or when the list is too short to scroll.
+            if (state.cursor != null && !pageError)
+              OutlinedButton(
+                onPressed: state.loadingMore
+                    ? null
+                    : () => cubit.load(more: true),
+                child: Text(state.loadingMore ? 'Loading…' : 'Load more'),
+              ),
+          ];
+          return RefreshIndicator(
+            onRefresh: () => Future.wait([
+              cubit.load(),
+              if (onRefresh != null) onRefresh!(),
+            ]),
+            child: NotificationListener<ScrollNotification>(
+              // Infinite scroll: the next page ~500 px before the end, a bounded number of times
+              // (CollectionCubit.canAutoLoad: one request at a time, none after a failure).
+              onNotification: (n) {
+                if (n.metrics.axis == Axis.vertical &&
+                    n.metrics.extentAfter < 500 &&
+                    cubit.canAutoLoad) {
+                  cubit.load(more: true);
+                }
+                return false;
+              },
+              child: LayoutBuilder(
+                builder: (c, box) {
+                  Widget entry(BuildContext c, Entity e) => SubtleEntry(
                     key: ValueKey(e.id),
                     child: builder(c, e, () => cubit.load()),
-                  ),
-                ),
-                if (state.cursor != null)
-                  OutlinedButton(
-                    onPressed: state.loadingMore
-                        ? null
-                        : () => cubit.load(more: true),
-                    child: Text(state.loadingMore ? 'Loading…' : 'Load more'),
-                  ),
-              ],
+                  );
+                  // 16 px list padding on each side.
+                  final perRow = columns == null
+                      ? 1
+                      : columns!(box.maxWidth - 32).clamp(1, 6);
+                  final rows = columns == null
+                      ? items.length
+                      : (items.length / perRow).ceil();
+                  return ListView.builder(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.all(16),
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    reverse: reverse,
+                    itemCount: before.length + rows + after.length,
+                    itemBuilder: (c, i) {
+                      if (i < before.length) return before[i];
+                      final at = i - before.length;
+                      if (at >= rows) return after[at - rows];
+                      if (columns == null) return entry(c, items[at]);
+                      final first = at * perRow;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: _gridGap),
+                        child: IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var j = 0; j < perRow; j++) ...[
+                                if (j > 0) const SizedBox(width: _gridGap),
+                                Expanded(
+                                  child: first + j < items.length
+                                      ? entry(c, items[first + j])
+                                      : const SizedBox.shrink(),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
             ),
           );
         },
@@ -531,15 +627,27 @@ class _ReloadOnState extends State<_ReloadOn> {
 }
 
 class DetailView extends StatelessWidget {
-  const DetailView({super.key, required this.path, required this.builder});
+  const DetailView({
+    super.key,
+    required this.path,
+    required this.builder,
+    this.onRefresh,
+  });
   final String path;
   final Widget Function(BuildContext, Entity, VoidCallback) builder;
+
+  /// Also run on pull-to-refresh (e.g. re-reading related state beside the item).
+  final VoidCallback? onRefresh;
   @override
   Widget build(BuildContext context) => BlocProvider(
     create: (c) => DetailCubit(repository(c), path)..load(cached: true),
     child: BlocBuilder<DetailCubit, DetailState>(
       builder: (c, state) {
-        Future<void> refresh() => c.read<DetailCubit>().load();
+        Future<void> refresh() {
+          onRefresh?.call();
+          return c.read<DetailCubit>().load();
+        }
+
         if (state.item == null) {
           return state.loading
               ? const Center(child: MoonPulseLoader())
@@ -572,8 +680,12 @@ class ActionButton extends StatelessWidget {
     this.confirmation,
     this.enabled = true,
     this.tonal = false,
+    this.semanticLabel,
   });
   final String label;
+
+  /// Spoken name when [label] alone is ambiguous (e.g. "Unblock Maya").
+  final String? semanticLabel;
   final Future<dynamic> Function() action;
   final void Function(dynamic)? onSuccess;
   final IconData? icon;
@@ -608,7 +720,7 @@ class ActionButton extends StatelessWidget {
             else if (icon != null)
               Icon(icon, size: 18),
             if (s.busy || icon != null) const SizedBox(width: 8),
-            Flexible(child: Text(label)),
+            Flexible(child: Text(label, semanticsLabel: semanticLabel)),
           ],
         );
         return tonal
@@ -733,17 +845,48 @@ class ResourcePanel extends StatelessWidget {
   );
 }
 
+/// App bar and menu lockup: the official logo beside the TWON name, in a
+/// [width] x [width] * .34 box (scaled down, never stretched, if narrower).
 class BrandWordmark extends StatelessWidget {
   const BrandWordmark({super.key, this.width = 112});
   final double width;
   @override
-  Widget build(BuildContext c) => SvgPicture.asset(
-    'assets/branding/navbar-logo${Theme.of(c).brightness == Brightness.dark ? '-dark' : ''}.svg',
-    width: width,
-    height: width * .34,
-    semanticsLabel: 'The Wolves of Nepal',
-    fit: BoxFit.contain,
-  );
+  Widget build(BuildContext c) {
+    final dark = Theme.of(c).brightness == Brightness.dark;
+    final height = width * .34;
+    return Semantics(
+      label: 'The Wolves of Nepal',
+      image: true,
+      child: ExcludeSemantics(
+        child: SizedBox(
+          width: width,
+          height: height,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                BrandLogo(size: height),
+                SizedBox(width: height * .22),
+                Text(
+                  'TWON',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontWeight: FontWeight.w800,
+                    fontSize: height * .52,
+                    height: 1,
+                    letterSpacing: height * .06,
+                    color: dark ? TwonPalette.moonlight : TwonPalette.midnight,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Branded empty state: approved TWON wolf art (decorative, hidden from

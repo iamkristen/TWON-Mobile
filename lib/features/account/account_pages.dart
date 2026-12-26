@@ -5,6 +5,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/models.dart';
+import '../../core/collection_cubit.dart';
+import '../../shared/brand_motion.dart';
 import '../../core/env_config.dart';
 import '../../shared/widgets.dart';
 import '../../shared/forms.dart';
@@ -73,295 +75,553 @@ Future<void> showReport(BuildContext c, String kind, String target, {String? pos
   );
 }
 
+/// A member's profile: the identity (cover, avatar, actions, name, stats)
+/// heads one scrolling list of their posts, shown with Den's [PostCard] and
+/// paged from the server's per-author feed (`posts/author/:id`), which also
+/// applies blocks, visibility and anonymity.
 class ProfilePage extends StatelessWidget {
   const ProfilePage({super.key, this.handle});
   final String? handle;
   @override
-  Widget build(BuildContext c) => DetailView(
-    path: handle == null ? 'users/me' : 'users/${Uri.encodeComponent(handle!)}',
-    builder: (d, user, refresh) {
-      final me = c.read<AuthCubit>();
-      final own = user.id == me.userId;
-      final follows = user.strings('followers').contains(me.userId);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ProfileIdentity(user: user),
-          if (user.text('bio').isNotEmpty) ...[
-            const SizedBox(height: 18),
-            Text(user.text('bio')),
+  Widget build(BuildContext c) => BlocProvider<DetailCubit>(
+    create: (c) => DetailCubit(
+      repository(c),
+      handle == null ? 'users/me' : 'users/${Uri.encodeComponent(handle!)}',
+    )..load(cached: true),
+    child: BlocBuilder<DetailCubit, DetailState>(
+      builder: (c, state) {
+        Future<void> refresh() => c.read<DetailCubit>().load();
+        final user = state.item;
+        if (user == null) {
+          return state.loading
+              ? const Center(child: MoonPulseLoader())
+              : ErrorPanel(state.error ?? 'Not found.', retry: refresh);
+        }
+        final own = user.id == c.read<AuthCubit>().userId;
+        return CollectionView(
+          key: ValueKey('profile-posts:${user.id}'),
+          path: 'posts/author/${user.id}',
+          onRefresh: refresh,
+          loading: const Column(children: [FeedSkeleton(), FeedSkeleton()]),
+          empty: own
+              ? 'You haven’t posted yet. Share something with your pack from the Den.'
+              : 'No posts to show yet.',
+          header: _ProfileHeader(
+            user: user,
+            own: own,
+            error: state.error,
+            refresh: refresh,
+          ),
+          builder: (d, post, r) => PostCard(post: post, refresh: r),
+        );
+      },
+    ),
+  );
+}
+
+class _ProfileHeader extends StatelessWidget {
+  const _ProfileHeader({
+    required this.user,
+    required this.own,
+    required this.error,
+    required this.refresh,
+  });
+  final Entity user;
+  final bool own;
+  final String? error;
+  final Future<void> Function() refresh;
+
+  @override
+  Widget build(BuildContext c) {
+    final me = c.read<AuthCubit>();
+    final follows = user.strings('followers').contains(me.userId);
+    final blocked = ((me.state.user?['blockedUserIds'] as List?) ?? [])
+        .contains(user.id);
+    final share = ProfileAction(
+      icon: Icons.share_outlined,
+      tooltip: 'Share profile',
+      onPressed: () => SharePlus.instance.share(
+        ShareParams(text: '${AppConfig.websiteUrl}/u/${user.text('handle')}'),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (error != null) ErrorPanel(error!, retry: refresh),
+        ProfileIdentity(
+          user: user,
+          actions: [
+            if (own) ...[
+              // POST-4E: saved posts (private to the member).
+              ProfileAction(
+                icon: Icons.bookmark_border_rounded,
+                label: 'Saved',
+                onPressed: () => c.push('/saved'),
+              ),
+              ProfileAction(
+                icon: Icons.edit_outlined,
+                label: 'Edit profile',
+                primary: true,
+                onPressed: () => c.push('/profile/edit', extra: user.data),
+              ),
+            ],
+            share,
           ],
-          if (user.text('city').isNotEmpty || user.text('country').isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.place_outlined,
-                    size: 16,
-                    color: Theme.of(c).colorScheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      [
-                        user.text('city'),
-                        user.text('country'),
-                      ].where((v) => v.isNotEmpty).join(', '),
-                      style: TextStyle(
-                        color: Theme.of(c).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          const SizedBox(height: 20),
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
-            decoration: BoxDecoration(
-              color: Theme.of(c).colorScheme.surface,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: TwonPalette.moonBlue.withValues(alpha: .18),
-              ),
-            ),
+        ),
+        if (user.text('bio').isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Text(user.text('bio')),
+        ],
+        if (user.text('city').isNotEmpty || user.text('country').isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
             child: Row(
               children: [
-                for (final stat in [
-                  ('followerCount', 'Followers'),
-                  ('followingCount', 'Following'),
-                  ('packPoints', 'Pack points'),
-                ])
+                Icon(
+                  Icons.place_outlined,
+                  size: 16,
+                  color: Theme.of(c).colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    [
+                      user.text('city'),
+                      user.text('country'),
+                    ].where((v) => v.isNotEmpty).join(', '),
+                    style: TextStyle(
+                      color: Theme.of(c).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 18),
+        _ProfileStats(stats: user.object('stats')),
+        if (!own) ...[
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FollowButton(
+                userId: user.id,
+                following: follows,
+                onChanged: refresh,
+              ),
+              ActionButton(
+                tonal: true,
+                label: 'Message',
+                action: () => repository(c).request(
+                  'conversations',
+                  method: 'POST',
+                  body: {
+                    'type': 'dm',
+                    'participantIds': [user.id],
+                  },
+                ),
+                onSuccess: (v) =>
+                    c.push('/messages/${entityId(v)}', extra: asJson(v)),
+              ),
+              ActionButton(
+                label: blocked ? 'Unblock' : 'Block',
+                tonal: true,
+                confirmation: 'Change messaging access for this member?',
+                action: () => repository(c).request(
+                  blocked
+                      ? 'users/me/blocked-users/${user.id}'
+                      : 'users/me/blocked-users',
+                  method: blocked ? 'DELETE' : 'POST',
+                  body: {'userId': user.id},
+                ),
+                onSuccess: (_) async {
+                  await me.refreshProfile();
+                  await refresh();
+                },
+              ),
+              TextButton(
+                onPressed: () => showReport(c, 'profile', user.id),
+                child: const Text('Report'),
+              ),
+            ],
+          ),
+        ],
+        if (user.strings('skills').isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            children: user
+                .strings('skills')
+                .map((v) => Chip(label: Text(v)))
+                .toList(),
+          ),
+        ],
+        if (user.rows('badges').isNotEmpty)
+          ...user
+              .rows('badges')
+              .map(
+                (b) => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.workspace_premium_outlined),
+                  title: Text('${b['title']}'),
+                  subtitle: Text('${b['description']}'),
+                ),
+              ),
+        Padding(
+          padding: const EdgeInsets.only(top: 22, bottom: 12),
+          child: Semantics(
+            container: true,
+            header: true,
+            child: Text(
+              'Posts',
+              style: Theme.of(
+                c,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Followers, Following and Pack points: three columns where the labels fit
+/// whole; otherwise (narrow screens, large text) one row each, so no label
+/// word is ever broken.
+class _ProfileStats extends StatelessWidget {
+  const _ProfileStats({required this.stats});
+  final Json stats;
+  static const _items = [
+    ('followerCount', 'Followers'),
+    ('followingCount', 'Following'),
+    ('packPoints', 'Pack points'),
+  ];
+
+  @override
+  Widget build(BuildContext c) {
+    final scheme = Theme.of(c).colorScheme;
+    const valueStyle = TextStyle(fontSize: 20, fontWeight: FontWeight.w700);
+    final labelStyle = TextStyle(fontSize: 12, color: scheme.onSurfaceVariant);
+    return Container(
+      key: const ValueKey('profile-stats'),
+      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: TwonPalette.moonBlue.withValues(alpha: .18)),
+      ),
+      child: LayoutBuilder(
+        builder: (c, box) {
+          final scaler = MediaQuery.textScalerOf(c);
+          final base = DefaultTextStyle.of(c).style;
+          double widest(String text, TextStyle style) {
+            var w = 0.0;
+            for (final word in text.split(' ')) {
+              final tp = TextPainter(
+                text: TextSpan(text: word, style: base.merge(style)),
+                textScaler: scaler,
+                textDirection: Directionality.of(c),
+                maxLines: 1,
+              )..layout();
+              if (tp.width > w) w = tp.width;
+              tp.dispose();
+            }
+            return w;
+          }
+
+          final column = box.maxWidth / _items.length - 8;
+          final columns = _items.every(
+            (s) =>
+                widest(s.$2, labelStyle) <= column &&
+                widest(statLabel(s.$1, stats[s.$1]), valueStyle) <= column,
+          );
+          if (columns) {
+            return Row(
+              children: [
+                for (final stat in _items)
                   Expanded(
                     child: Column(
                       children: [
                         Text(
                           // G3 (handoff B): null unless the member opted in.
-                          statLabel(stat.$1, user.object('stats')[stat.$1]),
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
-                          ),
+                          statLabel(stat.$1, stats[stat.$1]),
+                          style: valueStyle,
                         ),
                         const SizedBox(height: 4),
                         Text(
                           stat.$2,
                           textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Theme.of(c).colorScheme.onSurfaceVariant,
-                          ),
+                          style: labelStyle,
                         ),
+                      ],
+                    ),
+                  ),
+              ],
+            );
+          }
+          return Column(
+            children: [
+              for (final (i, stat) in _items.indexed)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(8, i == 0 ? 0 : 8, 8, 0),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          stat.$2,
+                          style: labelStyle.copyWith(fontSize: 14),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(statLabel(stat.$1, stats[stat.$1]), style: valueStyle),
+                    ],
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// One profile action: a labelled button (outlined, or the primary navy one)
+/// or, without a label, a compact square icon button with a tooltip.
+class ProfileAction {
+  const ProfileAction({
+    required this.icon,
+    required this.onPressed,
+    this.label,
+    this.tooltip,
+    this.primary = false,
+  });
+  final IconData icon;
+  final VoidCallback onPressed;
+  final String? label, tooltip;
+  final bool primary;
+}
+
+/// The profile cover and avatar, then the name and handle. [actions] sit in
+/// one row to the right of the avatar, below the cover (never on it); when
+/// they don't fit there (narrow screens, large text) they move to their own
+/// row under the handle, wrapping if they must, so labels never shrink.
+class ProfileIdentity extends StatelessWidget {
+  const ProfileIdentity({
+    super.key,
+    required this.user,
+    this.actions = const [],
+  });
+  final Entity user;
+  final List<ProfileAction> actions;
+
+  static const _avatarLeft = 18.0;
+  static const _avatarWidth = 92.0; // radius 40 + 5 ring + 1 border, each side
+  static const _gap = 6.0;
+  static const _height = 40.0; // visual; the touch target is padded to 48
+  static const _pad = 10.0;
+  static const _iconSize = 16.0;
+  static const _iconGap = 6.0;
+  static const _target = 48.0; // an icon button's touch target (wider than it looks)
+
+  /// The visible gap is [_gap] everywhere: an icon button's touch target
+  /// already adds 4 dp on each side of it.
+  static double _gapBefore(ProfileAction a) =>
+      a.label == null ? _gap - (_target - _height) / 2 : _gap;
+  // Compact labels (Material's label size), so the row fits beside the avatar.
+  static const _label = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
+
+  /// The width the action row needs at the current text size.
+  double _rowWidth(BuildContext c) {
+    final style = DefaultTextStyle.of(c).style.merge(_label);
+    final scaler = MediaQuery.textScalerOf(c);
+    var width = 0.0;
+    for (final (i, a) in actions.indexed) {
+      if (i > 0) width += _gapBefore(a);
+      if (a.label == null) {
+        width += _target;
+        continue;
+      }
+      final text = TextPainter(
+        text: TextSpan(text: a.label, style: style),
+        textScaler: scaler,
+        textDirection: Directionality.of(c),
+        maxLines: 1,
+      )..layout();
+      width += _pad * 2 + _iconSize + _iconGap + text.width + 1;
+      text.dispose();
+    }
+    return width;
+  }
+
+  Widget _button(BuildContext c, ProfileAction a) {
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(TwonRadius.control),
+    );
+    if (a.label == null) {
+      return IconButton.outlined(
+        tooltip: a.tooltip,
+        onPressed: a.onPressed,
+        style: IconButton.styleFrom(
+          minimumSize: const Size.square(_height),
+          maximumSize: const Size.square(_height),
+          fixedSize: const Size.square(_height),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.padded,
+          shape: shape,
+          side: BorderSide(color: Theme.of(c).colorScheme.outlineVariant),
+        ),
+        icon: Icon(a.icon, size: 20),
+      );
+    }
+    final child = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(a.icon, size: _iconSize),
+        const SizedBox(width: _iconGap),
+        Flexible(
+          child: Text(a.label!, maxLines: 1, softWrap: false, style: _label),
+        ),
+      ],
+    );
+    const padding = EdgeInsets.symmetric(horizontal: _pad);
+    const size = Size(0, _height);
+    return a.primary
+        ? FilledButton(
+            onPressed: a.onPressed,
+            style: TwonButtonStyles.secondary().copyWith(
+              padding: const WidgetStatePropertyAll(padding),
+              minimumSize: const WidgetStatePropertyAll(size),
+              shape: WidgetStatePropertyAll(shape),
+              tapTargetSize: MaterialTapTargetSize.padded,
+            ),
+            child: child,
+          )
+        : OutlinedButton(
+            onPressed: a.onPressed,
+            style: OutlinedButton.styleFrom(
+              padding: padding,
+              minimumSize: size,
+              shape: shape,
+              tapTargetSize: MaterialTapTargetSize.padded,
+            ),
+            child: child,
+          );
+  }
+
+  @override
+  Widget build(BuildContext c) => LayoutBuilder(
+    builder: (c, box) {
+      final beside =
+          actions.isNotEmpty &&
+          _rowWidth(c) <=
+              box.maxWidth - _avatarLeft - _avatarWidth - 8;
+      final buttons = [for (final a in actions) _button(c, a)];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            // The cover (165) and the avatar's overhang (40), plus room for
+            // the 48 dp touch targets of the actions beside the avatar.
+            height: 213,
+            child: Stack(
+              children: [
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: 165,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: user.text('coverImage').isEmpty
+                        ? const WolfLandscape()
+                        : BrandImage(
+                            user.text('coverImage'),
+                            height: 165,
+                            width: double.infinity,
+                          ),
+                  ),
+                ),
+                Positioned(
+                  bottom: 8,
+                  left: _avatarLeft,
+                  child: Container(
+                    padding: const EdgeInsets.all(5),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Theme.of(c).scaffoldBackgroundColor,
+                      border: Border.all(
+                        color: TwonPalette.moonBlue.withValues(alpha: .35),
+                      ),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x33071A33),
+                          blurRadius: 16,
+                          offset: Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: MemberAvatar(user.data, radius: 40),
+                  ),
+                ),
+                if (beside)
+                  // Below the cover (165) in the band beside the avatar.
+                  Positioned(
+                    key: const ValueKey('profile-actions'),
+                    right: 0,
+                    bottom: 0,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < buttons.length; i++) ...[
+                          if (i > 0) SizedBox(width: _gapBefore(actions[i])),
+                          buttons[i],
+                        ],
                       ],
                     ),
                   ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
-          if (own)
-            Wrap(
-              spacing: 8,
-              children: [
-                FilledButton.tonalIcon(
-                  style: TwonButtonStyles.secondary(),
-                  onPressed: () => c.push('/profile/edit', extra: user.data),
-                  icon: const Icon(Icons.edit_outlined),
-                  label: const Text('Edit profile'),
+          const SizedBox(height: 2),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [
+              Text(
+                user.text('fullName'),
+                style: Theme.of(c).textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -.6,
                 ),
-                TextButton.icon(
-                  onPressed: () => c.push('/settings'),
-                  icon: const Icon(Icons.settings_outlined),
-                  label: const Text('Settings'),
-                ),
-                // POST-4E: saved posts (private to the member).
-                TextButton.icon(
-                  onPressed: () => c.push('/saved'),
-                  icon: const Icon(Icons.bookmark_border_rounded),
-                  label: const Text('Saved'),
-                ),
-              ],
-            )
-          else
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FollowButton(
-                  userId: user.id,
-                  following: follows,
-                  onChanged: refresh,
-                ),
-                ActionButton(
-                  tonal: true,
-                  label: 'Message',
-                  action: () => repository(c).request(
-                    'conversations',
-                    method: 'POST',
-                    body: {
-                      'type': 'dm',
-                      'participantIds': [user.id],
-                    },
-                  ),
-                  onSuccess: (v) =>
-                      c.push('/messages/${entityId(v)}', extra: asJson(v)),
-                ),
-                ActionButton(
-                  label:
-                      ((me.state.user?['blockedUserIds'] as List?) ?? [])
-                          .contains(user.id)
-                      ? 'Unblock'
-                      : 'Block',
-                  tonal: true,
-                  confirmation: 'Change messaging access for this member?',
-                  action: () => repository(c).request(
-                    ((me.state.user?['blockedUserIds'] as List?) ?? [])
-                            .contains(user.id)
-                        ? 'users/me/blocked-users/${user.id}'
-                        : 'users/me/blocked-users',
-                    method:
-                        ((me.state.user?['blockedUserIds'] as List?) ?? [])
-                            .contains(user.id)
-                        ? 'DELETE'
-                        : 'POST',
-                    body: {'userId': user.id},
-                  ),
-                  onSuccess: (_) async {
-                    await me.refreshProfile();
-                    refresh();
-                  },
-                ),
-                TextButton(
-                  onPressed: () => showReport(c, 'profile', user.id),
-                  child: const Text('Report'),
-                ),
-              ],
-            ),
-          if (user.strings('skills').isNotEmpty)
-            Wrap(
-              spacing: 8,
-              children: user
-                  .strings('skills')
-                  .map((v) => Chip(label: Text(v)))
-                  .toList(),
-            ),
-          if (user.rows('badges').isNotEmpty)
-            ...user
-                .rows('badges')
-                .map(
-                  (b) => ListTile(
-                    leading: const Icon(Icons.workspace_premium_outlined),
-                    title: Text('${b['title']}'),
-                    subtitle: Text('${b['description']}'),
+              ),
+              if (user.flag('isIdentityVerified'))
+                Tooltip(
+                  message: 'Identity verified',
+                  child: Icon(
+                    Icons.verified_rounded,
+                    size: 20,
+                    color: Theme.of(c).colorScheme.primary,
                   ),
                 ),
-          ListTile(
-            leading: const Icon(Icons.dynamic_feed_outlined),
-            title: Text(own ? 'My posts' : 'Member posts'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => c.push('/members/${user.id}/posts'),
+            ],
           ),
+          const SizedBox(height: 4),
+          Text(
+            '@${user.text('handle')}',
+            style: TextStyle(color: Theme.of(c).colorScheme.onSurfaceVariant),
+          ),
+          if (!beside && actions.isNotEmpty)
+            Padding(
+              key: const ValueKey('profile-actions'),
+              padding: const EdgeInsets.only(top: 14),
+              child: Wrap(spacing: _gap, runSpacing: _gap, children: buttons),
+            ),
         ],
       );
     },
-  );
-}
-
-class ProfileIdentity extends StatelessWidget {
-  const ProfileIdentity({super.key, required this.user});
-  final Entity user;
-  @override
-  Widget build(BuildContext c) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      SizedBox(
-        height: 205,
-        child: Stack(
-          children: [
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: 165,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: user.text('coverImage').isEmpty
-                    ? const WolfLandscape()
-                    : BrandImage(
-                        user.text('coverImage'),
-                        height: 165,
-                        width: double.infinity,
-                      ),
-              ),
-            ),
-            Positioned(
-              bottom: 0,
-              left: 18,
-              child: Container(
-                padding: const EdgeInsets.all(5),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Theme.of(c).scaffoldBackgroundColor,
-                  border: Border.all(
-                    color: TwonPalette.moonBlue.withValues(alpha: .35),
-                  ),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x33071A33),
-                      blurRadius: 16,
-                      offset: Offset(0, 6),
-                    ),
-                  ],
-                ),
-                child: MemberAvatar(user.data, radius: 40),
-              ),
-            ),
-            Positioned(
-              bottom: 6,
-              right: 4,
-              child: IconButton.filledTonal(
-                tooltip: 'Share profile',
-                onPressed: () => SharePlus.instance.share(
-                  ShareParams(
-                    text: '${AppConfig.websiteUrl}/u/${user.text('handle')}',
-                  ),
-                ),
-                icon: const Icon(Icons.ios_share_rounded, size: 20),
-              ),
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 10),
-      Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        children: [
-          Text(
-            user.text('fullName'),
-            style: Theme.of(c).textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w700,
-              letterSpacing: -.6,
-            ),
-          ),
-          if (user.flag('isIdentityVerified'))
-            Tooltip(
-              message: 'Identity verified',
-              child: Icon(
-                Icons.verified_rounded,
-                size: 20,
-                color: Theme.of(c).colorScheme.primary,
-              ),
-            ),
-        ],
-      ),
-      const SizedBox(height: 4),
-      Text(
-        '@${user.text('handle')}',
-        style: TextStyle(color: Theme.of(c).colorScheme.onSurfaceVariant),
-      ),
-    ],
   );
 }
 
@@ -407,6 +667,7 @@ class ProfileEditor extends StatelessWidget {
       FieldSpec(
         'country',
         'Country',
+        kind: FieldKind.country,
         required: false,
         initial: initial['country'],
       ),

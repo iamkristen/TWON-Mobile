@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../core/theme.dart';
+import 'brand_logo.dart';
 
 /// Branded loading: the TWON mark inside a soft moonlight pulse. For screen
 /// and route loading only; static when the platform asks for reduced motion.
@@ -87,19 +88,17 @@ class _MoonPulseLoaderState extends State<MoonPulseLoader>
                 Container(
                   width: size * .72,
                   height: size * .72,
-                  padding: EdgeInsets.all(size * .14),
+                  padding: EdgeInsets.all(size * .04),
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    // Always navy: the mark's white lettering needs a dark disc.
+                    // Always navy: the logo's light artwork needs a dark disc.
                     color: TwonPalette.navy.withValues(alpha: dark ? .9 : 1),
                     border: Border.all(
                       color: TwonPalette.moonBlue.withValues(alpha: .3),
                     ),
                   ),
-                  child: Image.asset(
-                    'assets/branding/logo.png',
-                    excludeFromSemantics: true,
-                  ),
+                  // The official logo; its canvas carries its own margin.
+                  child: BrandLogo(size: size * .64, onDark: true),
                 ),
               ],
             ),

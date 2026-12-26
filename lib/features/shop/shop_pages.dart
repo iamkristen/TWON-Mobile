@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/theme.dart';
 import '../../core/models.dart';
 import '../../core/env_config.dart';
+import '../../shared/floating_scroll_header.dart';
 import '../../shared/widgets.dart';
 import '../auth/auth_cubit.dart';
 import 'shop_cubit.dart';
@@ -35,6 +36,15 @@ class _ShopBodyState extends State<ShopBody> with WidgetsBindingObserver {
   String q = '';
   String qLabel = '';
   bool _searchFocused = false;
+  // True once product cards are under the toolbar (shows its edge).
+  bool _scrolledUnder = false;
+  final _scroll = ScrollController();
+
+  /// After the search or category changes, show the results from the top
+  /// (the toolbar comes back on scroll up, so a filter can be set mid-list).
+  void _toTop() {
+    if (_scroll.hasClients && _scroll.offset > 0) _scroll.jumpTo(0);
+  }
 
   @override
   void initState() {
@@ -49,6 +59,7 @@ class _ShopBodyState extends State<ShopBody> with WidgetsBindingObserver {
   void dispose() {
     _searchFocus.dispose();
     _searchController.dispose();
+    _scroll.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -76,98 +87,147 @@ class _ShopBodyState extends State<ShopBody> with WidgetsBindingObserver {
 
       return RefreshIndicator(
         onRefresh: () => shop.load(),
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: [
-            _SearchCurrencyBar(
-              focusNode: _searchFocus,
-              controller: _searchController,
-              searchFocused: _searchFocused,
-              currency: s.currency.toUpperCase(),
-              basketCount: s.items.fold(
-                0,
-                (sum, i) => sum + i.number('quantity'),
-              ),
-              busy: s.loading,
-              onSearchChanged: (v) => setState(() {
-                qLabel = v.trim();
-                q = qLabel.toLowerCase();
-              }),
-              onCurrencyTap: () => _showRegionPicker(c, shop),
-              onBasketTap: () => showModalBottomSheet<void>(
-                context: c,
-                isScrollControlled: true,
-                builder: (sheet) => BlocProvider.value(
-                  value: shop,
-                  child: SizedBox(
-                    height: MediaQuery.sizeOf(c).height * .85,
-                    child: const BasketSheet(),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final value in categories)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(value == 'all' ? 'All' : value),
-                        selected: category == value,
-                        onSelected: (_) => setState(() => category = value),
+        // The toolbar's edge shows once product cards are underneath it.
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (n) {
+            if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+              final under = n.metrics.pixels > 0.5;
+              if (under != _scrolledUnder) {
+                setState(() => _scrolledUnder = under);
+              }
+            }
+            return false;
+          },
+          child: CustomScrollView(
+            controller: _scroll,
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              // Currency, search, basket and categories hide while scrolling
+              // down and come back on any scroll up (sized to their content,
+              // so large text never clips them). Kept on screen while search
+              // has focus.
+              FloatingScrollHeader(
+                keepVisible: _searchFocused,
+                child: _ShopToolbar(
+                  scrolledUnder: _scrolledUnder,
+                  children: [
+                    _SearchCurrencyBar(
+                      focusNode: _searchFocus,
+                      controller: _searchController,
+                      searchFocused: _searchFocused,
+                      currency: s.currency.toUpperCase(),
+                      basketCount: s.items.fold(
+                        0,
+                        (sum, i) => sum + i.number('quantity'),
+                      ),
+                      busy: s.loading,
+                      onSearchChanged: (v) {
+                        setState(() {
+                          qLabel = v.trim();
+                          q = qLabel.toLowerCase();
+                        });
+                        _toTop();
+                      },
+                      onCurrencyTap: () => _showRegionPicker(c, shop),
+                      onBasketTap: () => showModalBottomSheet<void>(
+                        context: c,
+                        isScrollControlled: true,
+                        builder: (sheet) => BlocProvider.value(
+                          value: shop,
+                          child: const GearSheetBox(
+                            fraction: .85,
+                            child: BasketSheet(),
+                          ),
+                        ),
                       ),
                     ),
-                ],
+                    const SizedBox(height: 10),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final value in categories)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: ChoiceChip(
+                                label: Text(value == 'all' ? 'All' : value),
+                                selected: category == value,
+                                onSelected: (_) {
+                                  setState(() => category = value);
+                                  _toTop();
+                                },
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            if (s.loading)
-              const Center(child: CircularProgressIndicator())
-            else if (s.error != null && s.products.isEmpty)
-              ErrorPanel(s.error!, retry: () => shop.load())
-            else if (products.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: BrandEmptyState(
-                  asset: s.products.isEmpty
-                      ? 'empty-catalogue'
-                      : 'no-search-results',
-                  title: s.products.isEmpty
-                      ? 'The gear rail is bare.'
-                      : 'Nothing matches that.',
-                  message: s.products.isEmpty
-                      ? 'New drops land here as soon as staff publish them. Check back soon.'
-                      : category != 'all'
-                      ? 'Nothing in "$category" matches "$qLabel". Try another search or category.'
-                      : 'No product matches "$qLabel". Try a different word.',
-                  action: s.products.isEmpty
-                      ? null
-                      : OutlinedButton.icon(
-                          onPressed: () => setState(() {
-                            q = '';
-                            qLabel = '';
-                            category = 'all';
-                            _searchController.clear();
-                          }),
-                          icon: const Icon(
-                            Icons.filter_alt_off_outlined,
-                            size: 18,
-                          ),
-                          label: const Text('Clear filters'),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                sliver: SliverMainAxisGroup(
+                  slivers: [
+                    if (s.loading)
+                      const SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.only(top: 24),
+                          child: Center(child: CircularProgressIndicator()),
                         ),
+                      )
+                    else if (s.error != null && s.products.isEmpty)
+                      SliverToBoxAdapter(
+                        child: ErrorPanel(s.error!, retry: () => shop.load()),
+                      )
+                    else if (products.isEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: BrandEmptyState(
+                            asset: s.products.isEmpty
+                                ? 'empty-catalogue'
+                                : 'no-search-results',
+                            title: s.products.isEmpty
+                                ? 'The gear rail is bare.'
+                                : 'Nothing matches that.',
+                            message: s.products.isEmpty
+                                ? 'New drops land here as soon as staff publish them. Check back soon.'
+                                : category != 'all'
+                                ? 'Nothing in "$category" matches "$qLabel". Try another search or category.'
+                                : 'No product matches "$qLabel". Try a different word.',
+                            action: s.products.isEmpty
+                                ? null
+                                : OutlinedButton.icon(
+                                    onPressed: () => setState(() {
+                                      q = '';
+                                      qLabel = '';
+                                      category = 'all';
+                                      _searchController.clear();
+                                    }),
+                                    icon: const Icon(
+                                      Icons.filter_alt_off_outlined,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Clear filters'),
+                                  ),
+                          ),
+                        ),
+                      )
+                    else
+                      // Built lazily as they scroll into view.
+                      SliverList.builder(
+                        itemCount: products.length,
+                        itemBuilder: (_, i) => _ProductCard(
+                          product: products[i],
+                          currency: s.currency,
+                          shop: shop,
+                        ),
+                      ),
+                  ],
                 ),
-              )
-            else
-              for (final product in products)
-                _ProductCard(
-                  product: product,
-                  currency: s.currency,
-                  shop: shop,
-                ),
-          ],
+              ),
+            ],
+          ),
         ),
       );
     },
@@ -374,10 +434,7 @@ class _ProductCard extends StatelessWidget {
         isScrollControlled: true,
         builder: (sheet) => BlocProvider.value(
           value: shop,
-          child: SizedBox(
-            height: MediaQuery.sizeOf(c).height * .8,
-            child: ProductSheet(product),
-          ),
+          child: GearSheetBox(fraction: .8, child: ProductSheet(product)),
         ),
       ),
       child: Padding(
@@ -603,9 +660,9 @@ class BasketSheet extends StatelessWidget {
                         isScrollControlled: true,
                         builder: (checkout) => BlocProvider.value(
                           value: shop,
-                          child: SizedBox(
-                            height: MediaQuery.sizeOf(c).height * .9,
-                            child: const CheckoutSheet(),
+                          child: const GearSheetBox(
+                            fraction: .9,
+                            child: CheckoutSheet(),
                           ),
                         ),
                       ),
@@ -781,4 +838,84 @@ class _OrdersPageState extends State<OrdersPage> with WidgetsBindingObserver {
       ),
     ),
   );
+}
+
+/// The height of a Pack Gear sheet (product, basket, checkout).
+///
+/// These sheets open in the Gear tab's navigator, which sits below the app bar.
+/// They were sized as a share of the whole screen, which (with the theme's drag
+/// handle above them) is taller than that area, so the sheet was clamped flush
+/// against the app bar. This keeps [fraction] of the screen where it fits and
+/// otherwise leaves a [gap] between whatever is above the route (the app bar
+/// here) and the sheet's top edge, drag handle included. Pack Gear only; other
+/// sheets are unchanged.
+class GearSheetBox extends StatelessWidget {
+  const GearSheetBox({
+    super.key,
+    required this.fraction,
+    required this.child,
+    this.gap = 14,
+  });
+  final double fraction;
+  final double gap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext c) => LayoutBuilder(
+    builder: (c, box) {
+      // [box] is the space the sheet may fill below its drag handle; any top
+      // safe-area inset still reported here is kept clear too.
+      final room = box.maxHeight - MediaQuery.paddingOf(c).top - gap;
+      final wanted = MediaQuery.sizeOf(c).height * fraction;
+      return SizedBox(
+        height: (wanted < room ? wanted : room).clamp(0.0, double.infinity),
+        child: child,
+      );
+    },
+  );
+}
+
+/// The Pack Gear toolbar (region, search, basket and categories). Opaque, on
+/// the page background, so product cards pass cleanly underneath; a hairline
+/// and soft shadow appear only once something is scrolled under it.
+class _ShopToolbar extends StatelessWidget {
+  const _ShopToolbar({required this.scrolledUnder, required this.children});
+  final bool scrolledUnder;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext c) {
+    final t = Theme.of(c);
+    final scheme = t.colorScheme;
+    return AnimatedContainer(
+      key: const ValueKey('shop-toolbar'),
+      duration: TwonMotion.fast,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+      decoration: BoxDecoration(
+        color: t.scaffoldBackgroundColor,
+        border: Border(
+          bottom: BorderSide(
+            color: scrolledUnder
+                ? scheme.outlineVariant.withValues(alpha: .45)
+                : Colors.transparent,
+          ),
+        ),
+        boxShadow: [
+          if (scrolledUnder)
+            BoxShadow(
+              color: Colors.black.withValues(
+                alpha: t.brightness == Brightness.dark ? .28 : .08,
+              ),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: children,
+      ),
+    );
+  }
 }

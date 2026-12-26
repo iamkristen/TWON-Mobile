@@ -15,8 +15,13 @@ class AuthState {
     this.error,
     this.challenge,
     this.expired = false,
+    this.deletionPendingEmail,
   });
   final AuthStatus status;
+
+  /// Sign-in was refused because this account has a pending deletion request
+  /// (`ACCOUNT_DELETION_PENDING`); the email to cancel it with, as on the web.
+  final String? deletionPendingEmail;
 
   /// UX-4 (S10): signed out because the session expired, not by choice.
   final bool expired;
@@ -99,7 +104,16 @@ class AuthCubit extends Cubit<AuthState> {
       }
       await accept(result);
     } catch (error) {
-      emit(AuthState(status: AuthStatus.signedOut, error: error.toString()));
+      emit(
+        AuthState(
+          status: AuthStatus.signedOut,
+          error: error.toString(),
+          deletionPendingEmail:
+              error is AppFailure && error.code == 'ACCOUNT_DELETION_PENDING'
+              ? email.trim()
+              : null,
+        ),
+      );
     }
   }
 
@@ -177,6 +191,13 @@ class AuthCubit extends Cubit<AuthState> {
   }
 
   void cancelChallenge() => emit(const AuthState(status: AuthStatus.signedOut));
+
+  /// After the deletion request is cancelled, the refused sign-in no longer applies.
+  void clearDeletionPending() {
+    if (state.deletionPendingEmail != null) {
+      emit(const AuthState(status: AuthStatus.signedOut));
+    }
+  }
   @override
   Future<void> close() async {
     await _expired.cancel();

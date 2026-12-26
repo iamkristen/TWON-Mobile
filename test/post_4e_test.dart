@@ -307,7 +307,8 @@ void main() {
       });
       final posts = PostEngagementCubit(api);
       final source = Entity(post('p1'));
-      await expectLater(posts.toggleBookmark(source), throwsA(isA<AppFailure>()));
+      // The server holds the save: that is a success, not an error.
+      await posts.toggleBookmark(source);
       expect(api.calls, ['PUT posts/p1/bookmark', 'GET posts/p1']);
       expect(posts.resolve(source).flag('bookmarked'), isTrue);
       await posts.close();
@@ -393,7 +394,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(h.to('posts/p-everyone/bookmark', 'PUT'), hasLength(1));
       expect(find.text('Saved'), findsOneWidget);
-      expect(find.bySemanticsLabel(RegExp(r'^Remove from saved posts')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp(r'^Remove saved post')), findsOneWidget);
       await tester.tap(find.text('Saved'));
       await tester.pumpAndSettle();
       expect(h.to('posts/p-everyone/bookmark', 'DELETE'), hasLength(1));
